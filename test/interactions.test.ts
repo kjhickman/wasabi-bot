@@ -1,20 +1,22 @@
 import { InteractionResponseType, MessageFlags, type APIInteraction } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { caption as captionCommand } from '../src/commands/caption.ts';
-import { reply } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
+import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
-import { createOpenAI, type OpenAIClient } from '../src/openai.ts';
-import { takeUsage } from '../src/usage.ts';
+import { ModerationBlockedError } from '../src/openai.ts';
+import { createUsage, type Usage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
+import { fakeOpenAI } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const env = {} as CommandEnv;
 const fetchMock = vi.fn<typeof fetch>();
 let sql: SqlStorage;
-let openai: OpenAIClient | undefined;
+let openai: ReturnType<typeof fakeOpenAI>;
+let usage: Usage;
 let nextId = 0;
 
 function interaction(user: object, data: object) {
@@ -35,6 +37,17 @@ function conch(user: object) {
   });
 }
 
+function imagine(prompt: string) {
+  return interaction(
+    { user: { id: '200' } },
+    { name: 'imagine', options: [{ type: 3, name: 'prompt', value: prompt }] },
+  );
+}
+
+function handle(command: APIInteraction, using = usage) {
+  return handleInteraction(command, { env, sql, runner: createRunner(env, using) });
+}
+
 function callbacks() {
   return fetchMock.mock.calls
     .filter(([url]) => String(url).endsWith('/callback'))
@@ -47,21 +60,18 @@ function edits() {
     .map(([, init]) => JSON.parse((init!.body as FormData).get('payload_json') as string));
 }
 
-function requests() {
-  return sql.exec("SELECT user_id FROM usage WHERE kind = 'text'").toArray();
+function span(name: string) {
+  return spans.find((span) => span.name === name)?.attributes;
 }
 
 beforeEach(() => {
   sql = sqlStorage();
   spans.length = 0;
   fetchMock.mockReset();
-  fetchMock.mockImplementation(async (url) =>
-    String(url).endsWith('/v1/decisions')
-      ? Response.json({ answers: [{ type: 'choice', choice: 'yes' }] })
-      : new Response(null, { status: 204 }),
-  );
+  fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
   vi.stubGlobal('fetch', fetchMock);
-  openai = createOpenAI({ OPENAI_API_KEY: 'test-key' });
+  openai = fakeOpenAI();
+  usage = createUsage(sql, openai);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -70,60 +80,101 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('daily limits for slash commands', () => {
+describe('counting Uses for Slash Commands', () => {
   it.each([
     ['in a server', { member: { user: { id: '200' } } }],
     ['in a DM', { user: { id: '200' } }],
-  ])('counts a command that calls OpenAI %s', async (_, user) => {
-    await handleInteraction(conch(user), env, sql, openai);
+  ])('counts a Command that asked the model provider %s', async (_, user) => {
+    await handle(conch(user));
 
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.ChannelMessageWithSource, data: { content: 'Yes' } },
     ]);
-    expect(requests()).toEqual([{ user_id: '200' }]);
+    expect(openai.calls).toEqual([expect.objectContaining({ operation: 'decide' })]);
+    expect(span('/conch')).toEqual({ outcome: 'ok', use: 'counted' });
   });
 
-  it('does not count a command that fails', async () => {
+  it('counts a Command whose request the model provider failed', async () => {
+    openai = fakeOpenAI({ decide: () => Promise.reject(new Error('500 Internal Server Error')) });
+
+    await handle(conch({ user: { id: '200' } }), createUsage(sql, openai));
+
+    expect(callbacks()).toEqual([
+      {
+        type: InteractionResponseType.ChannelMessageWithSource,
+        data: { content: "The conch couldn't answer. Try again.", flags: MessageFlags.Ephemeral },
+      },
+    ]);
+    expect(span('/conch')).toEqual({ outcome: 'command_error', use: 'counted' });
+    expect(span('interaction /conch')).toMatchObject({ outcome: 'command_error' });
+  });
+
+  it('counts a Command whose prompt the model provider blocked', async () => {
+    openai = fakeOpenAI({
+      generateImage: () => Promise.reject(new ModerationBlockedError('blocked')),
+    });
+
+    await handle(imagine('a frog'), createUsage(sql, openai));
+
+    expect(callbacks()).toEqual([
+      { type: InteractionResponseType.DeferredChannelMessageWithSource },
+    ]);
+    expect(edits()).toEqual([
+      {
+        content: "OpenAI's safety filter blocked that. Try a different description.",
+        attachments: [],
+      },
+    ]);
+    expect(span('/imagine')).toEqual({ outcome: 'command_error', use: 'counted' });
+  });
+
+  it('counts a Command whose reply Discord refused', async () => {
+    fetchMock.mockImplementation(async () => new Response('Unknown interaction', { status: 404 }));
+
+    await handle(conch({ user: { id: '200' } }));
+
+    expect(span('/conch')).toEqual({ outcome: 'ok', use: 'counted' });
+    expect(span('interaction /conch')).toMatchObject({ outcome: 'error' });
+  });
+
+  it('counts a deferred Command whose reply never reached Discord', async () => {
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).endsWith('/callback')) return new Response(null, { status: 204 });
+      throw new TypeError('Network connection lost');
+    });
+
+    await handle(imagine('a frog'));
+
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Discord refused the interaction edit',
+        error: expect.objectContaining({ message: 'Network connection lost' }),
+      }),
+    );
+    expect(span('/imagine')).toEqual({ outcome: 'ok', use: 'counted' });
+    expect(span('interaction /imagine')).toMatchObject({ outcome: 'error' });
+  });
+
+  it('refunds a Command that fails validation before asking the model provider', async () => {
     const blank = interaction(
       { user: { id: '200' } },
       { name: 'conch', options: [{ type: 3, name: 'question', value: ' ' }] },
     );
 
-    await handleInteraction(blank, env, sql, openai);
+    await handle(blank);
 
-    expect(callbacks()[0].data.flags).toBe(MessageFlags.Ephemeral);
-    expect(requests()).toEqual([]);
-    expect(spans.map((span) => span.attributes['outcome'])).toEqual([
-      'command_error',
-      'command_error',
+    expect(callbacks()).toEqual([
+      {
+        type: InteractionResponseType.ChannelMessageWithSource,
+        data: { content: 'Ask the conch a yes/no question.', flags: MessageFlags.Ephemeral },
+      },
     ]);
+    expect(openai.calls).toEqual([]);
+    expect(span('/conch')).toEqual({ outcome: 'command_error', use: 'refunded' });
   });
 
-  it('logs and does not count a command that crashes', async () => {
-    vi.spyOn(conchCommand, 'execute').mockRejectedValue(new Error('boom'));
-
-    await handleInteraction(conch({ user: { id: '200' } }), env, sql, openai);
-
-    expect(console.error).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: 'Command failed',
-        command: '/conch',
-        userId: '200',
-        error: expect.objectContaining({ message: 'boom' }),
-        input: JSON.stringify([{ type: 3, name: 'question', value: 'Is the sky blue?' }]),
-      }),
-    );
-    expect(requests()).toEqual([]);
-    expect(spans.map((span) => span.attributes['outcome'])).toEqual(['error', 'error']);
-  });
-
-  it('edits a deferred command’s error into its reply without counting it', async () => {
-    await handleInteraction(
-      interaction({ user: { id: '200' } }, { name: 'caption' }),
-      env,
-      sql,
-      openai,
-    );
+  it('edits a deferred Command’s error into its reply and refunds it', async () => {
+    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }));
 
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.DeferredChannelMessageWithSource },
@@ -131,76 +182,51 @@ describe('daily limits for slash commands', () => {
     expect(edits()).toEqual([
       { content: 'Upload a PNG, JPEG, WebP, or GIF image to caption.', attachments: [] },
     ]);
-    expect(requests()).toEqual([]);
+    expect(span('/caption')).toEqual({ outcome: 'command_error', use: 'refunded' });
   });
+});
 
-  it('starts a deferred command without waiting for Discord to accept "thinking"', async () => {
-    let accept!: () => void;
-    fetchMock.mockImplementation(async (url) => {
-      if (!String(url).endsWith('/callback')) return Response.json({ id: 'original' });
-      await new Promise<void>((resolve) => (accept = resolve));
-      return new Response(null, { status: 204 });
-    });
-    const execute = vi.spyOn(captionCommand, 'execute').mockResolvedValue(reply({ content: 'Ha' }));
+describe('refusing Slash Commands', () => {
+  it('refuses privately over the User Limit without running the Command', async () => {
+    for (let i = 0; i < 100; i++) usage.hold('text', '200');
 
-    const handled = handleInteraction(
-      interaction({ user: { id: '200' } }, { name: 'caption' }),
-      env,
-      sql,
-      openai,
-    );
-    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
-    expect(edits()).toEqual([]);
-    accept();
-    await handled;
-
-    expect(edits()).toEqual([{ content: 'Ha', attachments: [] }]);
-    expect(requests()).toEqual([{ user_id: '200' }]);
-  });
-
-  it('stops a deferred command, without counting it, when Discord refuses "thinking"', async () => {
-    fetchMock.mockImplementation(async () => new Response('Unknown interaction', { status: 404 }));
-    const execute = vi
-      .spyOn(captionCommand, 'execute')
-      .mockImplementation(
-        (_data, { signal }) =>
-          new Promise((_resolve, reject) =>
-            signal.addEventListener('abort', () => reject(signal.reason)),
-          ),
-      );
-
-    await handleInteraction(
-      interaction({ user: { id: '200' } }, { name: 'caption' }),
-      env,
-      sql,
-      openai,
-    );
-
-    expect(execute).toHaveBeenCalledOnce();
-    expect(edits()).toEqual([]);
-    expect(requests()).toEqual([]);
-    expect(spans[0]!.attributes['outcome']).toBe('error');
-  });
-
-  it('refuses privately over the limit without running the command', async () => {
-    for (let i = 0; i < 100; i++) takeUsage(sql, 'text', '200');
-
-    await handleInteraction(conch({ user: { id: '200' } }), env, sql, openai);
+    await handle(conch({ user: { id: '200' } }));
 
     expect(callbacks()).toEqual([
       {
         type: InteractionResponseType.ChannelMessageWithSource,
         data: {
-          content: expect.stringMatching(/^You've used all 100 of your requests for today\./),
+          content: "You've used all 100 of your requests for today. Try again in 24h 0m.",
           flags: MessageFlags.Ephemeral,
         },
       },
     ]);
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('openai'))).toBe(false);
+    expect(openai.calls).toEqual([]);
+    expect(spans.map((span) => span.name)).toEqual(['interaction /conch']);
+    expect(span('interaction /conch')).toMatchObject({ outcome: 'limited' });
   });
-});
 
-describe('without an API key', () => {
+  it('refuses a deferred Command over the Shared Limit without "thinking" first', async () => {
+    for (let i = 0; i < 50; i++) usage.hold('image', '300');
+    for (let i = 0; i < 50; i++) usage.hold('image', '400');
+
+    await handle(imagine('a frog'));
+
+    expect(callbacks()).toEqual([
+      {
+        type: InteractionResponseType.ChannelMessageWithSource,
+        data: {
+          content: "I've used all 100 of my images for today across everyone. Try again in 24h 0m.",
+          flags: MessageFlags.Ephemeral,
+        },
+      },
+    ]);
+    expect(edits()).toEqual([]);
+    expect(openai.calls).toEqual([]);
+    expect(spans.map((span) => span.name)).toEqual(['interaction /imagine']);
+    expect(span('interaction /imagine')).toMatchObject({ outcome: 'limited' });
+  });
+
   it.each([
     ['conch', [{ type: 3, name: 'question', value: 'Is the sky blue?' }]],
     ['caption', [{ type: 11, name: 'image', value: '700' }]],
@@ -212,35 +238,139 @@ describe('without an API key', () => {
         { type: 3, name: 'prompt', value: 'a hat' },
       ],
     ],
-  ])('answers /%s with "That isn\'t set up yet."', async (name, options) => {
-    const image = {
-      id: '700',
-      filename: 'cat.png',
-      content_type: 'image/png',
-      size: 4,
-      url: 'https://cdn.discordapp.com/cat.png',
-    };
-    const command = interaction(
-      { user: { id: '200' } },
-      { name, options, resolved: { attachments: { '700': image } } },
+  ])(
+    'answers /%s privately with "That isn\'t set up yet." without a model provider',
+    async (name, options) => {
+      const image = {
+        id: '700',
+        filename: 'cat.png',
+        content_type: 'image/png',
+        size: 4,
+        url: 'https://cdn.discordapp.com/cat.png',
+      };
+      const command = interaction(
+        { user: { id: '200' } },
+        { name, options, resolved: { attachments: { '700': image } } },
+      );
+
+      await handle(command, createUsage(sql, undefined));
+
+      expect(callbacks()).toEqual([
+        {
+          type: InteractionResponseType.ChannelMessageWithSource,
+          data: { content: "That isn't set up yet.", flags: MessageFlags.Ephemeral },
+        },
+      ]);
+      expect(spans.map((span) => span.name)).toEqual([`interaction /${name}`]);
+      expect(span(`interaction /${name}`)).toMatchObject({ outcome: 'not_set_up' });
+    },
+  );
+
+  it('refuses an unknown Command privately', async () => {
+    await handle(interaction({ user: { id: '200' } }, { name: 'gone' }));
+
+    expect(callbacks()).toEqual([
+      {
+        type: InteractionResponseType.ChannelMessageWithSource,
+        data: { content: 'Unknown command.', flags: MessageFlags.Ephemeral },
+      },
+    ]);
+    expect(span('interaction /gone')).toMatchObject({ outcome: 'unknown' });
+  });
+});
+
+describe('running Slash Commands', () => {
+  it('logs a Command that crashes once', async () => {
+    vi.spyOn(conchCommand, 'execute').mockRejectedValue(new Error('boom'));
+
+    await handle(conch({ guild_id: '300', member: { user: { id: '200' } } }));
+
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Command failed',
+        command: '/conch',
+        userId: '200',
+        guildId: '300',
+        error: expect.objectContaining({ message: 'boom' }),
+        input: JSON.stringify([{ type: 3, name: 'question', value: 'Is the sky blue?' }]),
+      }),
+    );
+    expect(callbacks()).toEqual([]);
+    expect(span('/conch')).toEqual({ outcome: 'error', use: 'refunded' });
+    expect(span('interaction /conch')).toMatchObject({ outcome: 'error' });
+  });
+
+  it('starts a deferred Command without waiting for Discord to accept "thinking"', async () => {
+    let accept!: () => void;
+    fetchMock.mockImplementation(async (url) => {
+      if (!String(url).endsWith('/callback')) return Response.json({ id: 'original' });
+      await new Promise<void>((resolve) => (accept = resolve));
+      return new Response(null, { status: 204 });
+    });
+
+    const handled = handle(imagine('a frog'));
+    await vi.waitFor(() => expect(openai.calls).toHaveLength(1));
+    expect(edits()).toEqual([]);
+    accept();
+    await handled;
+
+    expect(edits()).toEqual([
+      {
+        content: '> a frog',
+        allowed_mentions: { parse: [] },
+        attachments: [{ id: 0, filename: 'image.png' }],
+      },
+    ]);
+    expect(span('/imagine')).toEqual({ outcome: 'ok', use: 'counted' });
+  });
+
+  it('stops a deferred Command, without logging a crash, when Discord refuses "thinking"', async () => {
+    fetchMock.mockImplementation(async () => new Response('Unknown interaction', { status: 404 }));
+    const execute = vi
+      .spyOn(captionCommand, 'execute')
+      .mockImplementation(
+        (_data, { signal }) =>
+          new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason)),
+          ),
+      );
+
+    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }));
+
+    expect(execute).toHaveBeenCalledOnce();
+    expect(edits()).toEqual([]);
+    expect(console.error).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Command failed' }),
+    );
+    expect(span('/caption')).toEqual({ outcome: 'error', use: 'refunded' });
+    expect(span('interaction /caption')).toMatchObject({ outcome: 'error' });
+  });
+
+  it('stops a deferred Command, without logging a crash, when Discord can’t be reached', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Network connection lost'));
+    vi.spyOn(captionCommand, 'execute').mockImplementation(
+      (_data, { signal }) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason)),
+        ),
     );
 
-    await handleInteraction(command, env, sql, undefined);
+    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }));
 
-    const answers = [...callbacks().flatMap(({ data }) => data ?? []), ...edits()];
-    expect(answers).toEqual([expect.objectContaining({ content: "That isn't set up yet." })]);
-    expect(requests()).toEqual([]);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Discord refused the interaction reply',
+        error: expect.objectContaining({ message: 'Network connection lost' }),
+      }),
+    );
+    expect(span('/caption')).toEqual({ outcome: 'error', use: 'refunded' });
+    expect(span('interaction /caption')).toMatchObject({ outcome: 'error' });
   });
 });
 
 describe('tracing', () => {
-  it('spans the interaction and, inside it, the command and its model provider call', async () => {
-    await handleInteraction(
-      conch({ guild_id: '300', member: { user: { id: '200' } } }),
-      env,
-      sql,
-      openai,
-    );
+  it('spans the interaction and, inside it, the Command', async () => {
+    await handle(conch({ guild_id: '300', member: { user: { id: '200' } } }));
 
     expect(spans).toEqual([
       {
@@ -255,8 +385,7 @@ describe('tracing', () => {
           outcome: 'ok',
         },
       },
-      { name: '/conch', attributes: { outcome: 'ok' } },
-      { name: 'openai.decision', attributes: { model: 'gpt-6-luna', status: 'completed' } },
+      { name: '/conch', attributes: { outcome: 'ok', use: 'counted' } },
     ]);
   });
 
@@ -264,9 +393,10 @@ describe('tracing', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const late = { ...conch({ user: { id: '200' } }), id: snowflake(Date.now() - 3_500) };
 
-    await handleInteraction(late, env, sql, openai);
+    await handle(late);
 
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(openai.calls).toEqual([]);
     expect(console.warn).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'Interaction arrived too late to answer', userId: '200' }),
     );
@@ -277,4 +407,32 @@ describe('tracing', () => {
     ]);
     expect(spans[0]!.attributes['ageMs']).toBeGreaterThanOrEqual(3_500);
   });
+});
+
+describe('Commands without a Kind', () => {
+  it.each([
+    ['/flip', { name: 'flip' }, /^🪙 \*\*(Heads|Tails)\*\*!$/],
+    [
+      'Mock',
+      {
+        type: 3,
+        name: 'Mock',
+        target_id: '800',
+        resolved: { messages: { '800': { content: 'nice job' } } },
+      },
+      /^NiCe JoB$/,
+    ],
+  ])(
+    'runs %s without holding a Use, even without a model provider',
+    async (name, data, content) => {
+      await handle(interaction({ user: { id: '200' } }, data), createUsage(sql, undefined));
+
+      expect(callbacks()).toEqual([
+        expect.objectContaining({
+          data: expect.objectContaining({ content: expect.stringMatching(content) }),
+        }),
+      ]);
+      expect(span(name)).toEqual({ outcome: 'ok' });
+    },
+  );
 });

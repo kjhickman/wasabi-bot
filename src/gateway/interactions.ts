@@ -7,33 +7,29 @@ import {
   Routes,
   type APIApplicationCommandAutocompleteInteraction,
   type APIApplicationCommandInteraction,
-  type APIChatInputApplicationCommandInteractionData,
   type APIInteraction,
   type APIInteractionResponse,
-  type APIMessageApplicationCommandInteractionData,
 } from 'discord-api-types/v10';
-import { CommandError, reply, type CommandResponse } from '../commands/command.ts';
-import { commandName, getCommand, runCommand, type RunContext } from '../commands/index.ts';
+import { reply, type CommandResponse } from '../commands/command.ts';
+import { commandName, getCommand } from '../commands/index.ts';
+import type { Runner } from '../commands/runner.ts';
 import { discordFetch, responseDetails, snowflakeTime, withFiles } from '../discord.ts';
 import type { CommandEnv } from '../env.ts';
-import { log, preview } from '../log.ts';
-import type { OpenAIClient } from '../openai.ts';
+import { log } from '../log.ts';
 import { claim } from '../storage.ts';
-import { takeUsage } from '../usage.ts';
 
 const RESPONSE_WINDOW_MS = 3_000;
 const CALLBACK_BUDGET_MS = 750;
 const CALLBACK_TIMEOUT_MS = 10_000;
 const DEFERRED_BUDGET_MS = 120_000;
 
-type Outcome = 'ok' | 'command_error' | 'error';
+export interface InteractionOptions {
+  env: CommandEnv;
+  sql: SqlStorage;
+  runner: Runner;
+}
 
-export async function handleInteraction(
-  interaction: APIInteraction,
-  env: CommandEnv,
-  sql: SqlStorage,
-  openai: OpenAIClient | undefined,
-) {
+export async function handleInteraction(interaction: APIInteraction, options: InteractionOptions) {
   if (
     interaction.type !== InteractionType.ApplicationCommand &&
     interaction.type !== InteractionType.ApplicationCommandAutocomplete
@@ -43,17 +39,13 @@ export async function handleInteraction(
   const name = commandName(interaction.data);
   const kind =
     interaction.type === InteractionType.ApplicationCommand ? 'interaction' : 'autocomplete';
-  return tracing.enterSpan(`${kind} ${name}`, (span) =>
-    answer(interaction, name, env, sql, openai, span),
-  );
+  return tracing.enterSpan(`${kind} ${name}`, (span) => answer(interaction, name, options, span));
 }
 
 async function answer(
   interaction: APIApplicationCommandInteraction | APIApplicationCommandAutocompleteInteraction,
   name: string,
-  env: CommandEnv,
-  sql: SqlStorage,
-  openai: OpenAIClient | undefined,
+  { env, sql, runner }: InteractionOptions,
   span: Span,
 ) {
   const user = interaction.member?.user ?? interaction.user;
@@ -85,22 +77,28 @@ async function answer(
       log.warn('No time left to answer the interaction', { ...context, msLeft });
       return false;
     }
-    const sent = await discordFetch(Routes.interactionCallback(interaction.id, interaction.token), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(response),
-      // Discord rejects a reply that misses the window, but can take longer than the window
-      // to accept one, so only cut off a request that hangs.
-      signal: AbortSignal.timeout(CALLBACK_TIMEOUT_MS),
-    });
-    if (!sent.ok) {
-      log.error('Discord refused the interaction reply', {
-        ...context,
-        msLeft,
-        ...(await responseDetails(sent)),
+    try {
+      const route = Routes.interactionCallback(interaction.id, interaction.token);
+      const sent = await discordFetch(route, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(response),
+        // Discord rejects a reply that misses the window, but can take longer than the window
+        // to accept one, so only cut off a request that hangs.
+        signal: AbortSignal.timeout(CALLBACK_TIMEOUT_MS),
       });
+      if (!sent.ok) {
+        log.error('Discord refused the interaction reply', {
+          ...context,
+          msLeft,
+          ...(await responseDetails(sent)),
+        });
+      }
+      return sent.ok;
+    } catch (error) {
+      log.error('Discord refused the interaction reply', { ...context, msLeft, error });
+      return false;
     }
-    return sent.ok;
   };
 
   if (interaction.type === InteractionType.ApplicationCommandAutocomplete) {
@@ -119,81 +117,69 @@ async function answer(
     return;
   }
 
-  const command = getCommand(data.name);
-  const use = command?.kind && user ? takeUsage(sql, command.kind, user.id) : undefined;
-  if (use && !use.ok) {
-    span.setAttribute('outcome', 'limited');
-    await callback(ephemeral(use.reason));
+  // Discord sends the user with every Command, either on its own or as a Guild member.
+  const admission = runner.admit(data, { userId: user?.id ?? '', guildId: interaction.guild_id });
+  if (!admission.ok) {
+    span.setAttribute('outcome', admission.refusal);
+    await callback(ephemeral(admission.reason));
     return;
   }
 
   // A deferred reply's visibility is fixed when it is acknowledged, so flags can't change.
   const edit = async ({ files = [], data: { flags: _flags, ...message } }: CommandResponse) => {
-    const edited = await discordFetch(
-      Routes.webhookMessage(interaction.application_id, interaction.token, '@original'),
-      { method: 'PATCH', body: withFiles(message, files) },
-    );
-    if (!edited.ok) {
-      log.error('Discord refused the interaction edit', {
-        ...context,
-        ...(await responseDetails(edited)),
-      });
+    try {
+      const edited = await discordFetch(
+        Routes.webhookMessage(interaction.application_id, interaction.token, '@original'),
+        { method: 'PATCH', body: withFiles(message, files) },
+      );
+      if (!edited.ok) {
+        log.error('Discord refused the interaction edit', {
+          ...context,
+          ...(await responseDetails(edited)),
+        });
+      }
+      return edited.ok;
+    } catch (error) {
+      log.error('Discord refused the interaction edit', { ...context, error });
+      return false;
     }
-    return edited.ok;
   };
 
-  const respond = async (): Promise<Outcome> => {
-    let acknowledgment: Promise<boolean> | undefined;
-    const acknowledge = () =>
-      (acknowledgment ??= callback({
-        type: InteractionResponseType.DeferredChannelMessageWithSource,
-      }));
+  // Stopping the Command before it learns Discord refused "thinking" keeps the refusal from
+  // being logged as a crash.
+  const refused = new AbortController();
+  let acknowledgment: Promise<boolean> | undefined;
+  const acknowledge = () =>
+    (acknowledgment ??= callback({
+      type: InteractionResponseType.DeferredChannelMessageWithSource,
+    }).then((ok) => {
+      if (!ok) refused.abort();
+      return ok;
+    }));
 
-    const refused = new AbortController();
-    const acknowledged = command?.deferred ? acknowledge() : Promise.resolve(true);
-    void acknowledged.then(
-      (ok) => {
-        if (!ok) refused.abort();
-      },
-      () => refused.abort(),
-    );
-    const budget = command?.deferred
-      ? DEFERRED_BUDGET_MS
-      : deadline - Date.now() - CALLBACK_BUDGET_MS;
-    const context: RunContext = {
-      env,
-      openai,
-      signal: AbortSignal.any([
-        refused.signal,
-        budget > 0 ? AbortSignal.timeout(budget) : AbortSignal.abort(),
-      ]),
-      userId: user?.id,
-      guildId: interaction.guild_id,
-      acknowledge: async () => {
-        if (!(await acknowledge())) throw new Error('Discord did not accept the deferral');
-      },
-    };
-    const [ok, result] = await Promise.all([
-      acknowledged,
-      run(data, context).catch((error: unknown) => {
-        if (refused.signal.aborted) return undefined;
-        throw error;
-      }),
-    ]);
-    if (!ok || !result) return 'error';
-    const deferred = acknowledgment !== undefined;
-    span.setAttribute('deferred', deferred);
-    const sent = deferred ? await edit(result.response) : await callback(result.response);
-    return !sent ? 'error' : result.failed ? 'command_error' : 'ok';
-  };
-
-  const outcome = await respond().catch((error: unknown): Outcome => {
-    const input = 'options' in data ? preview(JSON.stringify(data.options)) : undefined;
-    log.error('Command failed', { ...context, error, input });
-    return 'error';
-  });
-  span.setAttribute('outcome', outcome);
-  if (outcome !== 'ok') use?.refund();
+  const acknowledged = admission.deferred ? acknowledge() : Promise.resolve(true);
+  const budget = admission.deferred
+    ? DEFERRED_BUDGET_MS
+    : deadline - Date.now() - CALLBACK_BUDGET_MS;
+  const signal = AbortSignal.any([
+    refused.signal,
+    budget > 0 ? AbortSignal.timeout(budget) : AbortSignal.abort(),
+  ]);
+  const [ok, ran] = await Promise.all([
+    acknowledged,
+    admission.run(signal, async () => {
+      if (!(await acknowledge())) throw new Error('Discord did not accept the deferral');
+    }),
+  ]);
+  if (!ok || ran.outcome === 'error') {
+    span.setAttribute('outcome', 'error');
+    return;
+  }
+  const deferred = acknowledgment !== undefined;
+  span.setAttribute('deferred', deferred);
+  const response = ran.outcome === 'ok' ? ran.response : ephemeral(ran.message);
+  const sent = deferred ? await edit(response) : await callback(response);
+  span.setAttribute('outcome', sent ? ran.outcome : 'error');
 }
 
 async function suggest(
@@ -211,18 +197,6 @@ async function suggest(
       log.error('Autocomplete failed', { command: name, error });
       return [];
     });
-}
-
-async function run(
-  data: APIChatInputApplicationCommandInteractionData | APIMessageApplicationCommandInteractionData,
-  context: RunContext,
-): Promise<{ response: CommandResponse; failed: boolean }> {
-  try {
-    return { response: await runCommand(data, context), failed: false };
-  } catch (error) {
-    if (!(error instanceof CommandError)) throw error;
-    return { response: ephemeral(error.message), failed: true };
-  }
 }
 
 function ephemeral(content: string) {

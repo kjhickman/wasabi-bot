@@ -51,7 +51,7 @@ export function getCommand(name: string) {
   return commandsByName.get(name);
 }
 
-type CommandData =
+export type CommandData =
   | APIChatInputApplicationCommandInteractionData
   | APIMessageApplicationCommandInteractionData;
 

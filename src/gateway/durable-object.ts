@@ -9,6 +9,7 @@ import {
   type RESTGetCurrentApplicationResult,
 } from 'discord-api-types/v10';
 import { commands, messageCommands } from '../commands/index.ts';
+import { createRunner } from '../commands/runner.ts';
 import { discordFetch } from '../discord.ts';
 import { commandEnv, type Env } from '../env.ts';
 import { log } from '../log.ts';
@@ -220,14 +221,15 @@ export class DiscordGateway extends DurableObject<Env> {
 
   private eventContext(bot: APIUser): EventContext {
     const { sql } = this.ctx.storage;
-    const openai = createOpenAI(this.env);
+    const env = commandEnv(this.env);
+    const usage = createUsage(sql, createOpenAI(this.env));
     return {
       bot,
       token: this.env.DISCORD_BOT_TOKEN ?? '',
-      env: commandEnv(this.env),
+      env,
       sql,
-      openai,
-      usage: createUsage(sql, openai),
+      usage,
+      runner: createRunner(env, usage),
     };
   }
 

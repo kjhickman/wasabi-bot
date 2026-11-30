@@ -10,9 +10,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CommandError } from '../src/commands/command.ts';
 import { radio } from '../src/commands/radio.ts';
+import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
 import { findStation, searchStations, stationChoices } from '../src/radio/stations.ts';
+import { createUsage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
@@ -72,6 +74,16 @@ function interaction(type: InteractionType, data: object) {
     member: { user: { id: '200' } },
     data,
   } as unknown as APIInteraction;
+}
+
+// /radio declares no Kind, so it runs without a model provider.
+function handle(command: APIInteraction) {
+  const sql = sqlStorage();
+  return handleInteraction(command, {
+    env,
+    sql,
+    runner: createRunner(env, createUsage(sql, undefined)),
+  });
 }
 
 function callbacks() {
@@ -346,12 +358,7 @@ describe('/radio', () => {
 
 describe('/radio in Discord', () => {
   function run(station: string) {
-    return handleInteraction(
-      interaction(InteractionType.ApplicationCommand, playCommand(station)),
-      env,
-      sqlStorage(),
-      undefined,
-    );
+    return handle(interaction(InteractionType.ApplicationCommand, playCommand(station)));
   }
 
   it('replies privately, without "thinking", when the caller is not in a voice channel', async () => {
@@ -379,6 +386,26 @@ describe('/radio in Discord', () => {
     ]);
   });
 
+  it('stops before playing, without logging a crash, when Discord refuses "thinking"', async () => {
+    const otherwise = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).endsWith('/callback')
+        ? new Response('Unknown interaction', { status: 404 })
+        : otherwise(input, init),
+    );
+
+    await run('jazz');
+
+    expect(callbacks()).toEqual([
+      { type: InteractionResponseType.DeferredChannelMessageWithSource },
+    ]);
+    expect(play).not.toHaveBeenCalled();
+    expect(edits()).toEqual([]);
+    expect(console.error).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Command failed' }),
+    );
+  });
+
   it('stops and replies without "thinking", even when Discord is slow to accept the reply', async () => {
     stop.mockResolvedValue(true);
     const otherwise = fetchMock.getMockImplementation()!;
@@ -391,12 +418,7 @@ describe('/radio in Discord', () => {
         : otherwise(input, init),
     );
 
-    await handleInteraction(
-      interaction(InteractionType.ApplicationCommand, command('stop')),
-      env,
-      sqlStorage(),
-      undefined,
-    );
+    await handle(interaction(InteractionType.ApplicationCommand, command('stop')));
 
     expect(stop).toHaveBeenCalledOnce();
     expect(callbacks()).toEqual([
@@ -428,7 +450,7 @@ describe('/radio autocomplete', () => {
   }
 
   it('suggests stations matching what the user has typed', async () => {
-    await handleInteraction(typing(' jazz '), env, sqlStorage(), undefined);
+    await handle(typing(' jazz '));
 
     expect(requested('/json/stations/search')[0]!.searchParams.get('name')).toBe('jazz');
     expect(callbacks()).toEqual([
@@ -444,7 +466,7 @@ describe('/radio autocomplete', () => {
   it('suggests nothing when Radio Browser fails', async () => {
     fetchMock.mockImplementationOnce(async () => new Response('Down', { status: 502 }));
 
-    await handleInteraction(typing('jazz'), env, sqlStorage(), undefined);
+    await handle(typing('jazz'));
 
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.ApplicationCommandAutocompleteResult, data: { choices: [] } },

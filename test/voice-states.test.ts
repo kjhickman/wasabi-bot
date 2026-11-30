@@ -1,5 +1,6 @@
 import type { APIUser, GatewayDispatchPayload } from 'discord-api-types/v10';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleEvent } from '../src/gateway/events.ts';
 import { countListeners } from '../src/gateway/voice-states.ts';
@@ -15,7 +16,8 @@ let sql: SqlStorage;
 function dispatch(t: string, d: object) {
   const packet = { op: 0, s: 1, t, d } as GatewayDispatchPayload;
   const usage = createUsage(sql, undefined);
-  return handleEvent(packet, { bot: BOT, token: 'bot-token', env, sql, openai: undefined, usage });
+  const runner = createRunner(env, usage);
+  return handleEvent(packet, { bot: BOT, token: 'bot-token', env, sql, usage, runner });
 }
 
 function listeners(channelId = '400') {
