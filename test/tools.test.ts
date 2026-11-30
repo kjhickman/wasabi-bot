@@ -278,12 +278,33 @@ describe('runCommandTool', () => {
       JSON.stringify({ ...chooseArgs, option1: 'a'.repeat(101) }),
       'Error: option1 must be 1 to 100 characters long.',
     ],
-    ['invalid JSON', 'choose', '{', 'Error: the arguments were not valid JSON.'],
   ])('returns an error for %s', async (_, name, args, expected) => {
     expect(await runCommandTool(name, args, context)).toEqual({
       output: expected,
       files: [],
     });
+  });
+
+  it.each([
+    ['invalid JSON', 'choose', '/choose', '{'],
+    ['null arguments', 'choose', '/choose', 'null'],
+    ['null arguments to a command without options', 'flip', '/flip', 'null'],
+    ['null arguments to a subcommand', 'radio_stop', '/radio stop', 'null'],
+  ])('fails only this tool call, and logs it once, for %s', async (_, name, command, args) => {
+    expect(await runCommandTool(name, args, { ...context, guildId: '300' })).toEqual({
+      output: 'Error: the command failed.',
+      files: [],
+    });
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Command failed',
+        command,
+        userId: '200',
+        guildId: '300',
+        error: expect.objectContaining({ name: expect.stringMatching(/Error$/) }),
+        input: args,
+      }),
+    );
   });
 
   it('fills attachment options with the conversation’s image, and keeps captions text-only', async () => {

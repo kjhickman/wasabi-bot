@@ -10,7 +10,7 @@ import { log, preview } from '../log.ts';
 import type { FunctionTool } from '../openai.ts';
 import type { Use } from '../usage.ts';
 import { commands } from '../commands/index.ts';
-import type { Runner } from '../commands/runner.ts';
+import type { Admission, Runner } from '../commands/runner.ts';
 import { searchStations } from '../radio/stations.ts';
 
 const JSON_TYPES: Partial<Record<ApplicationCommandOptionType, string>> = {
@@ -107,8 +107,11 @@ export const chatTools = [...commandTools, radioSearch];
 
 export function commandLabel(name: string) {
   const entry = offered.find((entry) => entry.name === name);
-  if (!entry) return undefined;
-  return [entry.command.definition.name, entry.subcommand].filter(Boolean).join(' ');
+  return entry && label(entry);
+}
+
+function label({ command, subcommand }: (typeof offered)[number]) {
+  return [command.definition.name, subcommand].filter(Boolean).join(' ');
 }
 
 interface ToolResult {
@@ -154,52 +157,57 @@ export async function runCommandTool(
   if (!entry) return failure('unknown command.');
   const { command } = entry;
 
-  let args: Record<string, Value>;
+  let admission: Admission;
+  let replyWithResult: boolean;
   try {
-    args = JSON.parse(json) as Record<string, Value>;
-  } catch {
-    return failure('the arguments were not valid JSON.');
-  }
-  const options: APIApplicationCommandInteractionDataBasicOption[] = [];
-  for (const option of entry.options) {
-    if (isAttachment(option)) {
-      if (image) {
-        options.push({
-          name: option.name,
-          type: ApplicationCommandOptionType.Attachment,
-          value: image.id,
-        });
+    const args = JSON.parse(json) as Record<string, Value>;
+    replyWithResult = args[REPLY_WITH_RESULT] === true;
+    const options: APIApplicationCommandInteractionDataBasicOption[] = [];
+    for (const option of entry.options) {
+      if (isAttachment(option)) {
+        if (image) {
+          options.push({
+            name: option.name,
+            type: ApplicationCommandOptionType.Attachment,
+            value: image.id,
+          });
+        }
+        continue;
       }
-      continue;
-    }
-    const value = args[option.name];
-    if (value == null) continue;
-    // Strict mode can't enforce string lengths, so check them the way Discord would.
-    if (option.type === ApplicationCommandOptionType.String && typeof value === 'string') {
-      const { min_length: min = 0, max_length: max = DISCORD_MAX_LENGTH } = option;
-      if (value.length < min || value.length > max) {
-        return failure(`${option.name} must be ${min} to ${max} characters long.`);
+      const value = args[option.name];
+      if (value == null) continue;
+      // Strict mode can't enforce string lengths, so check them the way Discord would.
+      if (option.type === ApplicationCommandOptionType.String && typeof value === 'string') {
+        const { min_length: min = 0, max_length: max = DISCORD_MAX_LENGTH } = option;
+        if (value.length < min || value.length > max) {
+          return failure(`${option.name} must be ${min} to ${max} characters long.`);
+        }
       }
+      options.push({
+        name: option.name,
+        type: option.type,
+        value,
+      } as APIApplicationCommandInteractionDataBasicOption);
     }
-    options.push({
-      name: option.name,
-      type: option.type,
-      value,
-    } as APIApplicationCommandInteractionDataBasicOption);
+    admission = runner.admit(
+      {
+        id: '0',
+        type: ApplicationCommandType.ChatInput,
+        name: command.definition.name,
+        options: entry.subcommand
+          ? [{ type: ApplicationCommandOptionType.Subcommand, name: entry.subcommand, options }]
+          : options,
+        ...(image && { resolved: { attachments: { [image.id]: image } } }),
+      },
+      { userId, guildId, cover: use },
+    );
+  } catch (error) {
+    // The runner logs a Command that fails once it's admitted, so log one that fails before
+    // then the same way.
+    const input = preview(json);
+    log.error('Command failed', { command: `/${label(entry)}`, userId, guildId, error, input });
+    return failure('the command failed.');
   }
-
-  const admission = runner.admit(
-    {
-      id: '0',
-      type: ApplicationCommandType.ChatInput,
-      name: command.definition.name,
-      options: entry.subcommand
-        ? [{ type: ApplicationCommandOptionType.Subcommand, name: entry.subcommand, options }]
-        : options,
-      ...(image && { resolved: { attachments: { [image.id]: image } } }),
-    },
-    { userId, guildId, cover: use },
-  );
   if (!admission.ok) return failure(admission.reason);
   const ran = await admission.run(signal);
   if (ran.outcome === 'command_error') return failure(ran.message);
@@ -211,7 +219,7 @@ export async function runCommandTool(
   return {
     output: content + note,
     files,
-    ...(args[REPLY_WITH_RESULT] === true && { reply: content }),
+    ...(replyWithResult && { reply: content }),
   };
 }
 
