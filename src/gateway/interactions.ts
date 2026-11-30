@@ -37,9 +37,11 @@ export async function handleInteraction(interaction: APIInteraction, options: In
     return;
   }
   const name = commandName(interaction.data);
-  const kind =
+  const spanPrefix =
     interaction.type === InteractionType.ApplicationCommand ? 'interaction' : 'autocomplete';
-  return tracing.enterSpan(`${kind} ${name}`, (span) => answer(interaction, name, options, span));
+  return tracing.enterSpan(`${spanPrefix} ${name}`, (span) =>
+    answer(interaction, name, options, span),
+  );
 }
 
 async function answer(
