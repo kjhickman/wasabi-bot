@@ -37,3 +37,17 @@ Production is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrang
 - Verify with `npm run check` and `npm test`
 - After editing `wrangler.jsonc`, rerun `npm install` to regenerate the Worker types
 - Commit messages are one lowercase line, aiming for 50 characters and never over 72, with no body
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on `kjhickman/wasabi-bot`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels, each named after its role (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
