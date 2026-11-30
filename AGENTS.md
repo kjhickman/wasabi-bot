@@ -15,6 +15,7 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` for setup a
 
 - `src/index.ts`: Worker entry (fetch and scheduled handlers, DO export)
 - `src/app.ts`: `/gateway/{status,start,stop}` control routes, protected by a bearer token
+- `src/*.ts`, the shared modules: `discord.ts` (Discord REST helpers), `openai.ts` (models and OpenAI calls), `usage.ts` (counting Uses against the User and Shared Limits), `storage.ts` (the Gateway's SQLite migrations, pruning and duplicate-event claims), `log.ts`, `env.ts`
 - `src/gateway/`: the Durable Object lifecycle, the WebSocket connection, and interaction handling
 - `src/chat/`: replies to mentions and DMs using OpenAI, with slash commands available as tools
 - `src/commands/`: slash and message commands, registered in `index.ts`
