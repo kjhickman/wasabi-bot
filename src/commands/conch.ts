@@ -22,9 +22,9 @@ export const conch = {
       },
     ],
   },
-  limit: 'text',
+  kind: 'text',
 
-  async execute(data, env, signal) {
+  async execute(data, { env, signal }) {
     const question = stringOption(data, 'question');
     if (!question) {
       throw new CommandError('Ask the conch a yes/no question.');

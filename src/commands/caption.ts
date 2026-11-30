@@ -22,10 +22,10 @@ export const caption = {
     ],
   },
   deferred: true,
-  limit: 'text',
+  kind: 'text',
   textOnlyInChat: true,
 
-  async execute(data, env, signal) {
+  async execute(data, { env, signal }) {
     const image = attachmentOption(data, 'image');
     if (!image?.content_type || !IMAGE_TYPES.has(image.content_type)) {
       throw new CommandError('Upload a PNG, JPEG, WebP, or GIF image to caption.');

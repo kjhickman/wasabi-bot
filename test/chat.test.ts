@@ -360,9 +360,7 @@ describe('replyToMessage', () => {
           }),
         ],
       }),
-      env,
-      expect.any(AbortSignal),
-      { guildId: '1', userId: '200' },
+      { env, signal: expect.any(AbortSignal), guildId: '1', userId: '200' },
     );
     expect(sentReply().content).toBe('Cranking up Classic Rock 109!\n-# used /radio play');
   });

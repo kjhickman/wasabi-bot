@@ -217,9 +217,7 @@ describe('runCommandTool', () => {
           },
         ],
       },
-      env,
-      signal,
-      { guildId: '300', userId: '200' },
+      { env, signal, guildId: '300', userId: '200' },
     );
   });
 
@@ -345,9 +343,7 @@ describe('runCommandTool', () => {
         options: [{ name: 'image', type: ApplicationCommandOptionType.Attachment, value: '700' }],
         resolved: { attachments: { '700': image } },
       },
-      env,
-      signal,
-      { guildId: undefined, userId: '200' },
+      { env, signal, guildId: undefined, userId: '200' },
     );
   });
 });

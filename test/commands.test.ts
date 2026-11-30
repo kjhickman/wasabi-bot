@@ -6,22 +6,20 @@ import type { Env } from '../src/env.ts';
 
 const env = {} as Env;
 const signal = new AbortController().signal;
-const invocation = { guildId: '300', userId: '200' };
+const context = { env, signal, guildId: '300', userId: '200' };
 
 describe('runCommand', () => {
   it('rejects an unknown command', async () => {
     const data = { id: '1', type: ApplicationCommandType.ChatInput, name: 'unknown' } as const;
 
-    await expect(runCommand(data, env, signal, invocation)).rejects.toEqual(
-      new CommandError('Unknown command.'),
-    );
+    await expect(runCommand(data, context)).rejects.toEqual(new CommandError('Unknown command.'));
   });
 });
 
 describe('/help', () => {
   it('lists every slash and message command with its description', async () => {
     const data = { id: '1', type: ApplicationCommandType.ChatInput, name: 'help' } as const;
-    const { content } = (await runCommand(data, env, signal, invocation)).data;
+    const { content } = (await runCommand(data, context)).data;
 
     for (const { definition } of commands) {
       expect(content).toContain(`\`/${definition.name}\`: ${definition.description}`);

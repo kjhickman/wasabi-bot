@@ -27,7 +27,7 @@ const JAZZ_STREAM = 'http://jking.cdnstream1.com/b22139_128mp3';
 const PLAYING = 'Playing **101 SMOOTH JAZZ** in <#400>.';
 const signal = new AbortController().signal;
 const defer = vi.fn(async () => {});
-const invocation = { guildId: '300', userId: '200', defer };
+const caller = { guildId: '300', userId: '200', acknowledge: defer };
 const fetchMock = vi.fn<typeof fetch>();
 const play = vi.fn();
 const stop = vi.fn();
@@ -272,7 +272,7 @@ describe('searchStations', () => {
 
 describe('/radio', () => {
   it("plays the station in the caller's voice channel, deferring only once the checks pass", async () => {
-    const response = await radio.execute(playCommand('jazz'), env, signal, invocation);
+    const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
     expect(play).toHaveBeenCalledExactlyOnceWith('300', '400', {
       name: '101 SMOOTH JAZZ',
@@ -292,7 +292,7 @@ describe('/radio', () => {
       return otherwise(input, init);
     });
 
-    const playing = radio.execute(playCommand('jazz'), env, signal, invocation);
+    const playing = radio.execute(playCommand('jazz'), { ...caller, env, signal });
     await vi.waitFor(() => expect(requested(`/json/url/${JAZZ.stationuuid}`)).toHaveLength(1));
     release();
 
@@ -302,7 +302,7 @@ describe('/radio', () => {
   it('escapes markdown in station names', async () => {
     streamName = '*Smooth* Jazz_FM';
 
-    const response = await radio.execute(playCommand('jazz'), env, signal, invocation);
+    const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
     expect(response.data.content).toBe('Playing **\\*Smooth\\* Jazz\\_FM** in <#400>.');
   });
@@ -310,7 +310,7 @@ describe('/radio', () => {
   it('asks the caller to join a voice channel first', async () => {
     voiceChannel = null;
 
-    await expect(radio.execute(playCommand('jazz'), env, signal, invocation)).rejects.toEqual(
+    await expect(radio.execute(playCommand('jazz'), { ...caller, env, signal })).rejects.toEqual(
       new CommandError('Join a voice channel first.'),
     );
     expect(defer).not.toHaveBeenCalled();
@@ -320,7 +320,7 @@ describe('/radio', () => {
   it("passes on why the radio couldn't play", async () => {
     play.mockResolvedValue("That station isn't streaming right now.");
 
-    await expect(radio.execute(playCommand('jazz'), env, signal, invocation)).rejects.toEqual(
+    await expect(radio.execute(playCommand('jazz'), { ...caller, env, signal })).rejects.toEqual(
       new CommandError("That station isn't streaming right now."),
     );
   });
@@ -331,14 +331,14 @@ describe('/radio', () => {
   ])('stops the radio (playing: %s)', async (playing, content) => {
     stop.mockResolvedValue(playing);
 
-    const response = await radio.execute(command('stop'), env, signal, invocation);
+    const response = await radio.execute(command('stop'), { ...caller, env, signal });
 
     expect(defer).not.toHaveBeenCalled();
     expect(response.data.content).toBe(content);
   });
 
   it('only works in a server', async () => {
-    await expect(radio.execute(command('stop'), env, signal, { userId: '200' })).rejects.toEqual(
+    await expect(radio.execute(command('stop'), { env, signal, userId: '200' })).rejects.toEqual(
       new CommandError('Use /radio in a server.'),
     );
   });

@@ -25,7 +25,10 @@ function ask(
   signal = new AbortController().signal,
 ) {
   const data = { id: '1', type: ApplicationCommandType.ChatInput, name: 'conch' } as const;
-  return conch.execute(questionOptions ? { ...data, options: questionOptions } : data, env, signal);
+  return conch.execute(questionOptions ? { ...data, options: questionOptions } : data, {
+    env,
+    signal,
+  });
 }
 
 beforeEach(() => {

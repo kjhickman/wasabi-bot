@@ -45,7 +45,10 @@ function data(
 }
 
 function runImagine(options = [prompt('a frog in a hat')], commandEnv = env) {
-  return imagine.execute(data('imagine', options), commandEnv, new AbortController().signal);
+  return imagine.execute(data('imagine', options), {
+    env: commandEnv,
+    signal: new AbortController().signal,
+  });
 }
 
 function runEdit(
@@ -53,7 +56,10 @@ function runEdit(
   attachments: Record<string, Partial<APIAttachment>> = { '700': attachment },
   commandEnv = env,
 ) {
-  return edit.execute(data('edit', options, attachments), commandEnv, new AbortController().signal);
+  return edit.execute(data('edit', options, attachments), {
+    env: commandEnv,
+    signal: new AbortController().signal,
+  });
 }
 
 function openaiCalls() {

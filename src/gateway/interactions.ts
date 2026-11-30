@@ -12,7 +12,12 @@ import {
   type APIInteractionResponse,
   type APIMessageApplicationCommandInteractionData,
 } from 'discord-api-types/v10';
-import { CommandError, reply, type CommandResponse, type Invocation } from '../commands/command.ts';
+import {
+  CommandError,
+  reply,
+  type CommandContext,
+  type CommandResponse,
+} from '../commands/command.ts';
 import { commandName, getCommand, runCommand } from '../commands/index.ts';
 import { discordFetch, responseDetails, snowflakeTime, withFiles } from '../discord.ts';
 import type { Env } from '../env.ts';
@@ -111,7 +116,7 @@ async function answer(
   }
 
   const command = getCommand(data.name);
-  const use = command?.limit && user ? takeUsage(sql, command.limit, user.id) : undefined;
+  const use = command?.kind && user ? takeUsage(sql, command.kind, user.id) : undefined;
   if (use && !use.ok) {
     span.setAttribute('outcome', 'limited');
     await callback(ephemeral(use.reason));
@@ -139,13 +144,6 @@ async function answer(
       (acknowledgment ??= callback({
         type: InteractionResponseType.DeferredChannelMessageWithSource,
       }));
-    const invocation: Invocation = {
-      guildId: interaction.guild_id,
-      userId: user?.id,
-      defer: async () => {
-        if (!(await acknowledge())) throw new Error('Discord did not accept the deferral');
-      },
-    };
 
     const refused = new AbortController();
     const acknowledged = command?.deferred ? acknowledge() : Promise.resolve(true);
@@ -158,13 +156,21 @@ async function answer(
     const budget = command?.deferred
       ? DEFERRED_BUDGET_MS
       : deadline - Date.now() - CALLBACK_BUDGET_MS;
-    const signal = AbortSignal.any([
-      refused.signal,
-      budget > 0 ? AbortSignal.timeout(budget) : AbortSignal.abort(),
-    ]);
+    const context: CommandContext = {
+      env,
+      signal: AbortSignal.any([
+        refused.signal,
+        budget > 0 ? AbortSignal.timeout(budget) : AbortSignal.abort(),
+      ]),
+      userId: user?.id,
+      guildId: interaction.guild_id,
+      acknowledge: async () => {
+        if (!(await acknowledge())) throw new Error('Discord did not accept the deferral');
+      },
+    };
     const [ok, result] = await Promise.all([
       acknowledged,
-      run(data, env, signal, invocation).catch((error: unknown) => {
+      run(data, context).catch((error: unknown) => {
         if (refused.signal.aborted) return undefined;
         throw error;
       }),
@@ -204,12 +210,10 @@ async function suggest(
 
 async function run(
   data: APIChatInputApplicationCommandInteractionData | APIMessageApplicationCommandInteractionData,
-  env: Env,
-  signal: AbortSignal,
-  invocation: Invocation,
+  context: CommandContext,
 ): Promise<{ response: CommandResponse; failed: boolean }> {
   try {
-    return { response: await runCommand(data, env, signal, invocation), failed: false };
+    return { response: await runCommand(data, context), failed: false };
   } catch (error) {
     if (!(error instanceof CommandError)) throw error;
     return { response: ephemeral(error.message), failed: true };

@@ -46,7 +46,7 @@ export const radio = {
     return stationChoices(String(typed?.value ?? '').trim(), signal);
   },
 
-  async execute(data, env, signal, { guildId, userId, defer }) {
+  async execute(data, { env, signal, guildId, userId, acknowledge }) {
     const [subcommand] = data.options ?? [];
     if (!guildId || !userId || subcommand?.type !== ApplicationCommandOptionType.Subcommand) {
       throw new CommandError('Use /radio in a server.');
@@ -62,7 +62,7 @@ export const radio = {
       voiceChannel(env, guildId, userId, signal),
       findStation(String(input?.value ?? '').trim(), signal),
     ]);
-    await defer?.();
+    await acknowledge?.();
     const reason = await player.play(guildId, channelId, station);
     if (reason) throw new CommandError(reason);
     return reply({

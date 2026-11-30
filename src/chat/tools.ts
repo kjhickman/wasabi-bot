@@ -184,7 +184,7 @@ export async function runCommandTool(
         value,
       } as APIApplicationCommandInteractionDataBasicOption);
     }
-    if (command.limit === 'image') {
+    if (command.kind === 'image') {
       use = takeUsage(sql, 'image', userId);
       if (!use.ok) return failure(use.reason);
     }
@@ -198,9 +198,7 @@ export async function runCommandTool(
           : options,
         ...(image && { resolved: { attachments: { [image.id]: image } } }),
       },
-      env,
-      signal,
-      { guildId, userId },
+      { env, signal, guildId, userId },
     );
     const files = command.textOnlyInChat ? [] : (response.files ?? []);
     const note = files.length ? '\nThe image is attached to your reply.' : '';

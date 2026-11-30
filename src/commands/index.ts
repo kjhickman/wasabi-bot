@@ -6,14 +6,13 @@ import {
   type APIChatInputApplicationCommandInteractionData,
   type APIMessageApplicationCommandInteractionData,
 } from 'discord-api-types/v10';
-import type { Env } from '../env.ts';
 import { caption } from './caption.ts';
 import { choose } from './choose.ts';
 import {
   CommandError,
   reply,
+  type CommandContext,
   type CommandResponse,
-  type Invocation,
   type MessageCommand,
   type SlashCommand,
 } from './command.ts';
@@ -55,15 +54,10 @@ type CommandData =
   | APIChatInputApplicationCommandInteractionData
   | APIMessageApplicationCommandInteractionData;
 
-export function runCommand(
-  data: CommandData,
-  env: Env,
-  signal: AbortSignal,
-  invocation: Invocation,
-): Promise<CommandResponse> {
+export function runCommand(data: CommandData, context: CommandContext): Promise<CommandResponse> {
   return tracing.enterSpan(commandName(data), async (span) => {
     try {
-      const response = await dispatch(data, env, signal, invocation);
+      const response = await dispatch(data, context);
       span.setAttribute('outcome', 'ok');
       return response;
     } catch (error) {
@@ -85,18 +79,13 @@ export function commandName(data: {
     : `/${data.name}`;
 }
 
-async function dispatch(
-  data: CommandData,
-  env: Env,
-  signal: AbortSignal,
-  invocation: Invocation,
-): Promise<CommandResponse> {
+async function dispatch(data: CommandData, context: CommandContext): Promise<CommandResponse> {
   if (data.type === ApplicationCommandType.Message) {
     const command = messageCommands.find((command) => command.definition.name === data.name);
-    if (command) return command.execute(data);
+    if (command) return command.execute(data, context);
   } else {
     const command = getCommand(data.name);
-    if (command) return command.execute(data, env, signal, invocation);
+    if (command) return command.execute(data, context);
   }
   throw new CommandError('Unknown command.');
 }

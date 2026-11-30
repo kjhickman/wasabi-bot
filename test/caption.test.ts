@@ -49,7 +49,7 @@ function run(
     ...(options && { options }),
     ...(attachments && { resolved: { attachments } }),
   } as APIChatInputApplicationCommandInteractionData;
-  return caption.execute(data, env, signal);
+  return caption.execute(data, { env, signal });
 }
 
 beforeEach(() => {

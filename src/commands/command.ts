@@ -21,16 +21,19 @@ export function reply(data: APIInteractionResponseCallbackData, files?: File[]):
   return { type: InteractionResponseType.ChannelMessageWithSource, data, ...(files && { files }) };
 }
 
-export interface Invocation {
-  guildId?: string | undefined;
+export interface CommandContext {
+  env: Env;
+  signal: AbortSignal;
   userId?: string | undefined;
-  defer?(): Promise<void>;
+  guildId?: string | undefined;
+  // Acknowledges the interaction partway through a command. Chat Replies have nothing to acknowledge.
+  acknowledge?(): Promise<void>;
 }
 
 export interface SlashCommand {
   definition: RESTPostAPIChatInputApplicationCommandsJSONBody;
   deferred?: boolean;
-  limit?: UsageKind;
+  kind?: UsageKind;
   textOnlyInChat?: boolean;
   autocomplete?(
     data: APIApplicationCommandAutocompleteInteraction['data'],
@@ -39,14 +42,15 @@ export interface SlashCommand {
   ): Promise<APIApplicationCommandOptionChoice[]>;
   execute(
     data: APIChatInputApplicationCommandInteractionData,
-    env: Env,
-    signal: AbortSignal,
-    invocation: Invocation,
+    context: CommandContext,
   ): CommandResponse | Promise<CommandResponse>;
 }
 
 export interface MessageCommand {
   definition: RESTPostAPIContextMenuApplicationCommandsJSONBody;
   description: string;
-  execute(data: APIMessageApplicationCommandInteractionData): CommandResponse;
+  execute(
+    data: APIMessageApplicationCommandInteractionData,
+    context: CommandContext,
+  ): CommandResponse | Promise<CommandResponse>;
 }

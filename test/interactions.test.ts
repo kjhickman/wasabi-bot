@@ -149,7 +149,7 @@ describe('daily limits for slash commands', () => {
     const execute = vi
       .spyOn(captionCommand, 'execute')
       .mockImplementation(
-        (_data, _env, signal) =>
+        (_data, { signal }) =>
           new Promise((_resolve, reject) =>
             signal.addEventListener('abort', () => reject(signal.reason)),
           ),

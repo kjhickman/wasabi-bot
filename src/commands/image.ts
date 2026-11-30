@@ -32,9 +32,9 @@ export const imagine = {
     ],
   },
   deferred: true,
-  limit: 'image',
+  kind: 'image',
 
-  async execute(data, env, signal) {
+  async execute(data, { env, signal }) {
     const prompt = stringOption(data, 'prompt');
     if (!prompt) throw new CommandError('Describe the image you want.');
     if (!env.OPENAI_API_KEY) throw new CommandError('Images are not configured yet.');
@@ -67,9 +67,9 @@ export const edit = {
     ],
   },
   deferred: true,
-  limit: 'image',
+  kind: 'image',
 
-  async execute(data, env, signal) {
+  async execute(data, { env, signal }) {
     const image = attachmentOption(data, 'image');
     const prompt = stringOption(data, 'prompt');
     if (!image?.content_type || !EDITABLE_TYPES.has(image.content_type)) {
