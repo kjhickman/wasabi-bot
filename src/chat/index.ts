@@ -18,8 +18,8 @@ import {
 } from '../discord.ts';
 import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
-import { NOT_SET_UP, type OpenAIClient, type ResponseInputItem, type Tool } from '../openai.ts';
-import { takeUsage } from '../usage.ts';
+import type { ResponseInputItem, Tool } from '../openai.ts';
+import type { Usage } from '../usage.ts';
 
 const HISTORY_LIMIT = 50;
 const MAX_TOOL_ROUNDS = 3;
@@ -41,7 +41,7 @@ export interface ChatOptions {
   token: string;
   env: CommandEnv;
   sql: SqlStorage;
-  openai: OpenAIClient | undefined;
+  usage: Usage;
   signal?: AbortSignal;
 }
 
@@ -62,7 +62,7 @@ export function replyToMessage(message: GatewayMessageCreateDispatchData, option
 
 async function reply(
   message: GatewayMessageCreateDispatchData,
-  { bot, token, env, sql, openai, signal = AbortSignal.timeout(REPLY_TIMEOUT_MS) }: ChatOptions,
+  { bot, token, env, sql, usage, signal = AbortSignal.timeout(REPLY_TIMEOUT_MS) }: ChatOptions,
   span: Span,
 ) {
   const dm = !message.guild_id;
@@ -96,18 +96,14 @@ async function reply(
     return sent.ok;
   };
 
-  if (!openai) {
-    span.setAttribute('outcome', 'not_set_up');
-    await send(NOT_SET_UP);
-    return;
-  }
   const userId = message.author.id;
-  const use = takeUsage(sql, 'text', userId);
-  if (!use.ok) {
-    span.setAttribute('outcome', 'limited');
-    await send(use.reason);
+  const hold = usage.hold('text', userId);
+  if (!hold.ok) {
+    span.setAttribute('outcome', hold.refusal);
+    await send(hold.reason);
     return;
   }
+  const { use } = hold;
 
   const compose = async () => {
     void typing();
@@ -129,7 +125,7 @@ async function reply(
       typing,
       env,
       sql,
-      openai,
+      openai: use.openai,
       userId,
       guildId: message.guild_id,
       image,
@@ -138,10 +134,10 @@ async function reply(
   };
 
   const composed = await compose().catch((error: unknown) => {
-    use.refund();
     log.error('Chat reply failed', { ...context, error, input: preview(message.content) });
     return undefined;
   });
+  span.setAttribute('use', use.settle());
   const sent = await send(composed?.content ?? FAILURE_REPLY, composed?.files);
   span.setAttribute('outcome', composed && sent ? 'ok' : 'error');
 }

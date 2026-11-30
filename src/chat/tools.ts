@@ -9,7 +9,7 @@ import {
 import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
 import type { FunctionTool, OpenAIClient } from '../openai.ts';
-import { takeUsage, type Usage } from '../usage.ts';
+import { takeUsage, type Taken } from '../usage.ts';
 import { CommandError } from '../commands/command.ts';
 import { commands, runCommand } from '../commands/index.ts';
 import { searchStations } from '../radio/stations.ts';
@@ -155,7 +155,7 @@ export async function runCommandTool(
   if (!entry) return failure('unknown command.');
   const { command } = entry;
 
-  let use: Usage | undefined;
+  let use: Taken | undefined;
   try {
     const args = JSON.parse(json) as Record<string, Value>;
     const options: APIApplicationCommandInteractionDataBasicOption[] = [];

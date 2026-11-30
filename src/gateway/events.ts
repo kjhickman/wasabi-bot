@@ -4,6 +4,7 @@ import {
   type GatewayDispatchPayload,
 } from 'discord-api-types/v10';
 import { addressesBot, replyToMessage, type ChatOptions } from '../chat/index.ts';
+import type { OpenAIClient } from '../openai.ts';
 import { claim } from '../storage.ts';
 import { handleInteraction } from './interactions.ts';
 import { clearVoiceStates, replaceVoiceStates, saveVoiceState } from './voice-states.ts';
@@ -15,7 +16,12 @@ export function asksBot(packet: GatewayDispatchPayload, bot: APIUser) {
   );
 }
 
-export async function handleEvent(packet: GatewayDispatchPayload, context: ChatOptions) {
+// Commands still reach the model provider directly; Chat Replies go through Usage.
+export interface EventContext extends ChatOptions {
+  openai: OpenAIClient | undefined;
+}
+
+export async function handleEvent(packet: GatewayDispatchPayload, context: EventContext) {
   const { bot, env, sql, openai } = context;
   if (packet.t === GatewayDispatchEvents.InteractionCreate) {
     return handleInteraction(packet.d, env, sql, openai);

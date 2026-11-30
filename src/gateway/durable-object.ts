@@ -14,13 +14,14 @@ import { commandEnv, type Env } from '../env.ts';
 import { log } from '../log.ts';
 import { createOpenAI } from '../openai.ts';
 import { migrate, prune } from '../storage.ts';
+import { createUsage } from '../usage.ts';
 import {
   FATAL_CLOSE_CODES,
   GatewayConnection,
   RESUMABLE_CLOSE_CODE,
   type Session,
 } from './connection.ts';
-import { asksBot, handleEvent } from './events.ts';
+import { asksBot, handleEvent, type EventContext } from './events.ts';
 import { gateway, GATEWAY_NAME } from './stub.ts';
 import { countListeners } from './voice-states.ts';
 
@@ -217,14 +218,16 @@ export class DiscordGateway extends DurableObject<Env> {
     }
   }
 
-  private eventContext(bot: APIUser) {
-    const token = this.env.DISCORD_BOT_TOKEN ?? '';
+  private eventContext(bot: APIUser): EventContext {
+    const { sql } = this.ctx.storage;
+    const openai = createOpenAI(this.env);
     return {
       bot,
-      token,
+      token: this.env.DISCORD_BOT_TOKEN ?? '',
       env: commandEnv(this.env),
-      sql: this.ctx.storage.sql,
-      openai: createOpenAI(this.env),
+      sql,
+      openai,
+      usage: createUsage(sql, openai),
     };
   }
 
