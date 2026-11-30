@@ -20,7 +20,9 @@ export function discordFetch(
 }
 
 export async function responseDetails(response: Response) {
-  return { status: response.status, body: (await response.text()).slice(0, 500) };
+  // A body that can't be read shouldn't hide the status.
+  const body = await response.text().catch(() => '');
+  return { status: response.status, body: body.slice(0, 500) };
 }
 
 export function withFiles(message: object, files: File[]) {

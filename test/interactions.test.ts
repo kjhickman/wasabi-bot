@@ -133,6 +133,33 @@ describe('counting Uses for Slash Commands', () => {
 
     await handle(conch({ user: { id: '200' } }));
 
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Discord refused the interaction reply',
+        status: 404,
+        body: 'Unknown interaction',
+      }),
+    );
+    expect(span('/conch')).toEqual({ outcome: 'ok', use: 'counted' });
+    expect(span('interaction /conch')).toMatchObject({ outcome: 'error' });
+  });
+
+  it('logs a refused reply even when its body can’t be read', async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream({
+            pull: (controller) => controller.error(new TypeError('Network connection lost')),
+          }),
+          { status: 404 },
+        ),
+    );
+
+    await handle(conch({ user: { id: '200' } }));
+
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: 'Discord refused the interaction reply', status: 404 }),
+    );
     expect(span('/conch')).toEqual({ outcome: 'ok', use: 'counted' });
     expect(span('interaction /conch')).toMatchObject({ outcome: 'error' });
   });
@@ -147,7 +174,7 @@ describe('counting Uses for Slash Commands', () => {
 
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        message: 'Discord refused the interaction edit',
+        message: 'Could not reach Discord with the interaction edit',
         error: expect.objectContaining({ message: 'Network connection lost' }),
       }),
     );
@@ -391,7 +418,7 @@ describe('running Slash Commands', () => {
 
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        message: 'Discord refused the interaction reply',
+        message: 'Could not reach Discord with the interaction reply',
         error: expect.objectContaining({ message: 'Network connection lost' }),
       }),
     );

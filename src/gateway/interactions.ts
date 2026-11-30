@@ -77,9 +77,10 @@ async function answer(
       log.warn('No time left to answer the interaction', { ...context, msLeft });
       return false;
     }
+    const route = Routes.interactionCallback(interaction.id, interaction.token);
+    let sent: Response;
     try {
-      const route = Routes.interactionCallback(interaction.id, interaction.token);
-      const sent = await discordFetch(route, {
+      sent = await discordFetch(route, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(response),
@@ -87,18 +88,19 @@ async function answer(
         // to accept one, so only cut off a request that hangs.
         signal: AbortSignal.timeout(CALLBACK_TIMEOUT_MS),
       });
-      if (!sent.ok) {
-        log.error('Discord refused the interaction reply', {
-          ...context,
-          msLeft,
-          ...(await responseDetails(sent)),
-        });
-      }
-      return sent.ok;
     } catch (error) {
-      log.error('Discord refused the interaction reply', { ...context, msLeft, error });
+      log.error('Could not reach Discord with the interaction reply', {
+        ...context,
+        msLeft,
+        error,
+      });
       return false;
     }
+    if (!sent.ok) {
+      const details = await responseDetails(sent);
+      log.error('Discord refused the interaction reply', { ...context, msLeft, ...details });
+    }
+    return sent.ok;
   };
 
   if (interaction.type === InteractionType.ApplicationCommandAutocomplete) {
@@ -127,22 +129,21 @@ async function answer(
 
   // A deferred reply's visibility is fixed when it is acknowledged, so flags can't change.
   const edit = async ({ files = [], data: { flags: _flags, ...message } }: CommandResponse) => {
+    let edited: Response;
     try {
-      const edited = await discordFetch(
+      edited = await discordFetch(
         Routes.webhookMessage(interaction.application_id, interaction.token, '@original'),
         { method: 'PATCH', body: withFiles(message, files) },
       );
-      if (!edited.ok) {
-        log.error('Discord refused the interaction edit', {
-          ...context,
-          ...(await responseDetails(edited)),
-        });
-      }
-      return edited.ok;
     } catch (error) {
-      log.error('Discord refused the interaction edit', { ...context, error });
+      log.error('Could not reach Discord with the interaction edit', { ...context, error });
       return false;
     }
+    if (!edited.ok) {
+      const details = await responseDetails(edited);
+      log.error('Discord refused the interaction edit', { ...context, ...details });
+    }
+    return edited.ok;
   };
 
   // Stopping the Command before it learns Discord refused "thinking" keeps the refusal from
