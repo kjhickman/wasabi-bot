@@ -6,12 +6,11 @@ import {
   type APIAttachment,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from 'discord-api-types/v10';
-import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
-import type { FunctionTool, OpenAIClient } from '../openai.ts';
-import { takeUsage, type Taken } from '../usage.ts';
-import { CommandError } from '../commands/command.ts';
-import { commands, runCommand } from '../commands/index.ts';
+import type { FunctionTool } from '../openai.ts';
+import type { Use } from '../usage.ts';
+import { commands } from '../commands/index.ts';
+import type { Runner } from '../commands/runner.ts';
 import { searchStations } from '../radio/stations.ts';
 
 const JSON_TYPES: Partial<Record<ApplicationCommandOptionType, string>> = {
@@ -136,9 +135,9 @@ export async function runTool(
 }
 
 export interface ToolContext {
-  env: CommandEnv;
-  sql: SqlStorage;
-  openai: OpenAIClient;
+  runner: Runner;
+  // The Chat Reply's Use, which covers the Commands it runs of the same Kind.
+  use: Use;
   userId: string;
   guildId?: string | undefined;
   image?: APIAttachment | undefined;
@@ -148,73 +147,72 @@ export interface ToolContext {
 export async function runCommandTool(
   name: string,
   json: string,
-  { env, sql, openai, userId, guildId, image, signal }: ToolContext,
+  { runner, use, userId, guildId, image, signal }: ToolContext,
 ): Promise<ToolResult> {
   const failure = (message: string) => ({ output: `Error: ${message}`, files: [] });
   const entry = offered.find((entry) => entry.name === name);
   if (!entry) return failure('unknown command.');
   const { command } = entry;
 
-  let use: Taken | undefined;
+  let args: Record<string, Value>;
   try {
-    const args = JSON.parse(json) as Record<string, Value>;
-    const options: APIApplicationCommandInteractionDataBasicOption[] = [];
-    for (const option of entry.options) {
-      if (isAttachment(option)) {
-        if (image) {
-          options.push({
-            name: option.name,
-            type: ApplicationCommandOptionType.Attachment,
-            value: image.id,
-          });
-        }
-        continue;
-      }
-      const value = args[option.name];
-      if (value == null) continue;
-      // Strict mode can't enforce string lengths, so check them the way Discord would.
-      if (option.type === ApplicationCommandOptionType.String && typeof value === 'string') {
-        const { min_length: min = 0, max_length: max = DISCORD_MAX_LENGTH } = option;
-        if (value.length < min || value.length > max) {
-          return failure(`${option.name} must be ${min} to ${max} characters long.`);
-        }
-      }
-      options.push({
-        name: option.name,
-        type: option.type,
-        value,
-      } as APIApplicationCommandInteractionDataBasicOption);
-    }
-    if (command.kind === 'image') {
-      use = takeUsage(sql, 'image', userId);
-      if (!use.ok) return failure(use.reason);
-    }
-    const response = await runCommand(
-      {
-        id: '0',
-        type: ApplicationCommandType.ChatInput,
-        name: command.definition.name,
-        options: entry.subcommand
-          ? [{ type: ApplicationCommandOptionType.Subcommand, name: entry.subcommand, options }]
-          : options,
-        ...(image && { resolved: { attachments: { [image.id]: image } } }),
-      },
-      { env, signal, guildId, userId, openai },
-    );
-    const files = command.textOnlyInChat ? [] : (response.files ?? []);
-    const note = files.length ? '\nThe image is attached to your reply.' : '';
-    const content = response.data.content ?? '';
-    return {
-      output: content + note,
-      files,
-      ...(args[REPLY_WITH_RESULT] === true && { reply: content }),
-    };
-  } catch (error) {
-    if (use?.ok) use.refund();
-    if (error instanceof CommandError) return failure(error.message);
-    log.error('Chat command failed', { command: name, error, input: preview(json) });
-    return failure('the command failed.');
+    args = JSON.parse(json) as Record<string, Value>;
+  } catch {
+    return failure('the arguments were not valid JSON.');
   }
+  const options: APIApplicationCommandInteractionDataBasicOption[] = [];
+  for (const option of entry.options) {
+    if (isAttachment(option)) {
+      if (image) {
+        options.push({
+          name: option.name,
+          type: ApplicationCommandOptionType.Attachment,
+          value: image.id,
+        });
+      }
+      continue;
+    }
+    const value = args[option.name];
+    if (value == null) continue;
+    // Strict mode can't enforce string lengths, so check them the way Discord would.
+    if (option.type === ApplicationCommandOptionType.String && typeof value === 'string') {
+      const { min_length: min = 0, max_length: max = DISCORD_MAX_LENGTH } = option;
+      if (value.length < min || value.length > max) {
+        return failure(`${option.name} must be ${min} to ${max} characters long.`);
+      }
+    }
+    options.push({
+      name: option.name,
+      type: option.type,
+      value,
+    } as APIApplicationCommandInteractionDataBasicOption);
+  }
+
+  const admission = runner.admit(
+    {
+      id: '0',
+      type: ApplicationCommandType.ChatInput,
+      name: command.definition.name,
+      options: entry.subcommand
+        ? [{ type: ApplicationCommandOptionType.Subcommand, name: entry.subcommand, options }]
+        : options,
+      ...(image && { resolved: { attachments: { [image.id]: image } } }),
+    },
+    { userId, guildId, cover: use },
+  );
+  if (!admission.ok) return failure(admission.reason);
+  const ran = await admission.run(signal);
+  if (ran.outcome === 'command_error') return failure(ran.message);
+  if (ran.outcome === 'error') return failure('the command failed.');
+  const { response } = ran;
+  const files = command.textOnlyInChat ? [] : (response.files ?? []);
+  const note = files.length ? '\nThe image is attached to your reply.' : '';
+  const content = response.data.content ?? '';
+  return {
+    output: content + note,
+    files,
+    ...(args[REPLY_WITH_RESULT] === true && { reply: content }),
+  };
 }
 
 function isAttachment(option: APIApplicationCommandOption) {

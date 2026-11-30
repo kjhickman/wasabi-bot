@@ -4,9 +4,8 @@ import {
   type GatewayDispatchPayload,
 } from 'discord-api-types/v10';
 import { addressesBot, replyToMessage, type ChatOptions } from '../chat/index.ts';
-import type { Runner } from '../commands/runner.ts';
 import { claim } from '../storage.ts';
-import { handleInteraction } from './interactions.ts';
+import { handleInteraction, type InteractionOptions } from './interactions.ts';
 import { clearVoiceStates, replaceVoiceStates, saveVoiceState } from './voice-states.ts';
 
 export function asksBot(packet: GatewayDispatchPayload, bot: APIUser) {
@@ -16,9 +15,7 @@ export function asksBot(packet: GatewayDispatchPayload, bot: APIUser) {
   );
 }
 
-export interface EventContext extends ChatOptions {
-  runner: Runner;
-}
+export interface EventContext extends ChatOptions, InteractionOptions {}
 
 export async function handleEvent(packet: GatewayDispatchPayload, context: EventContext) {
   const { bot, env, sql } = context;

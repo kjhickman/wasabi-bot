@@ -1,25 +1,17 @@
 import { ApplicationCommandType } from 'discord-api-types/v10';
 import { describe, expect, it } from 'vite-plus/test';
-import { CommandError } from '../src/commands/command.ts';
-import { commands, getCommand, messageCommands, runCommand } from '../src/commands/index.ts';
+import { commands, getCommand, messageCommands } from '../src/commands/index.ts';
 import type { CommandEnv } from '../src/env.ts';
 
 const env = {} as CommandEnv;
 const signal = new AbortController().signal;
-const context = { env, signal, guildId: '300', userId: '200', openai: undefined };
-
-describe('runCommand', () => {
-  it('rejects an unknown command', async () => {
-    const data = { id: '1', type: ApplicationCommandType.ChatInput, name: 'unknown' } as const;
-
-    await expect(runCommand(data, context)).rejects.toEqual(new CommandError('Unknown command.'));
-  });
-});
 
 describe('/help', () => {
   it('lists every slash and message command with its description', async () => {
+    const help = getCommand('help');
+    if (!help || help.kind) throw new Error('/help should run without the model provider');
     const data = { id: '1', type: ApplicationCommandType.ChatInput, name: 'help' } as const;
-    const { content } = (await runCommand(data, context)).data;
+    const { content } = (await help.execute(data, { env, signal })).data;
 
     for (const { definition } of commands) {
       expect(content).toContain(`\`/${definition.name}\`: ${definition.description}`);

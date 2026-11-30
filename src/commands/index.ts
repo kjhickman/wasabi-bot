@@ -1,4 +1,3 @@
-import { tracing } from 'cloudflare:workers';
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
@@ -6,17 +5,9 @@ import {
   type APIChatInputApplicationCommandInteractionData,
   type APIMessageApplicationCommandInteractionData,
 } from 'discord-api-types/v10';
-import { NOT_SET_UP, type OpenAIClient } from '../openai.ts';
 import { caption } from './caption.ts';
 import { choose } from './choose.ts';
-import {
-  CommandError,
-  reply,
-  type CommandContext,
-  type CommandResponse,
-  type MessageCommand,
-  type SlashCommand,
-} from './command.ts';
+import { reply, type MessageCommand, type SlashCommand } from './command.ts';
 import { conch } from './conch.ts';
 import { flip } from './flip.ts';
 import { edit, imagine } from './image.ts';
@@ -55,23 +46,6 @@ export type CommandData =
   | APIChatInputApplicationCommandInteractionData
   | APIMessageApplicationCommandInteractionData;
 
-export interface RunContext extends Omit<CommandContext, 'openai'> {
-  openai: OpenAIClient | undefined;
-}
-
-export function runCommand(data: CommandData, context: RunContext): Promise<CommandResponse> {
-  return tracing.enterSpan(commandName(data), async (span) => {
-    try {
-      const response = await dispatch(data, context);
-      span.setAttribute('outcome', 'ok');
-      return response;
-    } catch (error) {
-      span.setAttribute('outcome', error instanceof CommandError ? 'command_error' : 'error');
-      throw error;
-    }
-  });
-}
-
 export function commandName(data: {
   type: ApplicationCommandType;
   name: string;
@@ -82,22 +56,4 @@ export function commandName(data: {
   return subcommand?.type === ApplicationCommandOptionType.Subcommand
     ? `/${data.name} ${subcommand.name}`
     : `/${data.name}`;
-}
-
-async function dispatch(
-  data: CommandData,
-  { openai, ...context }: RunContext,
-): Promise<CommandResponse> {
-  if (data.type === ApplicationCommandType.Message) {
-    const command = messageCommands.find((command) => command.definition.name === data.name);
-    if (command) return command.execute(data, context);
-  } else {
-    const command = getCommand(data.name);
-    if (command?.kind) {
-      if (!openai) throw new CommandError(NOT_SET_UP);
-      return command.execute(data, { ...context, openai });
-    }
-    if (command) return command.execute(data, context);
-  }
-  throw new CommandError('Unknown command.');
 }

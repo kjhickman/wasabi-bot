@@ -7,7 +7,6 @@ const LIMITS = {
 };
 
 export type UsageKind = keyof typeof LIMITS;
-export type Taken = { ok: true; refund(): void } | { ok: false; reason: string };
 
 // A Use is recorded when it's held, so one that is never settled stays counted.
 export interface Use {
@@ -36,8 +35,17 @@ export function createUsage(
     // checks and the insert.
     hold(kind, userId) {
       if (!openai) return { ok: false, refusal: 'not_set_up', reason: NOT_SET_UP };
-      const taken = takeUsage(sql, kind, userId, clock());
-      if (!taken.ok) return { ok: false, refusal: 'limited', reason: taken.reason };
+      const now = clock();
+      const limited = limitReason(sql, kind, userId, now);
+      if (limited) return { ok: false, refusal: 'limited', reason: limited };
+      const { id } = sql
+        .exec<{ id: number }>(
+          'INSERT INTO usage (kind, user_id, at) VALUES (?, ?, ?) RETURNING id',
+          kind,
+          userId,
+          now,
+        )
+        .one();
       let sent = false;
       let settled = false;
       const send = ({ signal }: CallOptions) => {
@@ -64,7 +72,7 @@ export function createUsage(
         },
       };
       const settle = () => {
-        if (!settled && !sent) taken.refund();
+        if (!settled && !sent) sql.exec('DELETE FROM usage WHERE id = ?', id);
         settled = true;
         return sent ? 'counted' : 'refunded';
       };
@@ -84,14 +92,7 @@ export function pruneUsage(sql: SqlStorage, now = Date.now()) {
   sql.exec('DELETE FROM usage WHERE at <= ?', now - USAGE_WINDOW_MS);
 }
 
-// Commands still take Uses this way until they hold them instead. The Durable Object runs one
-// event at a time, so the check and the insert can't interleave with another.
-export function takeUsage(
-  sql: SqlStorage,
-  kind: UsageKind,
-  userId: string,
-  now = Date.now(),
-): Taken {
+function limitReason(sql: SqlStorage, kind: UsageKind, userId: string, now: number) {
   const { user, shared, label } = LIMITS[kind];
   const since = now - USAGE_WINDOW_MS;
   const mine = sql
@@ -103,10 +104,7 @@ export function takeUsage(
     )
     .one();
   if (mine.count >= user) {
-    return {
-      ok: false,
-      reason: `You've used all ${user} of your ${label} for today. Try again in ${formatDuration(mine.oldest! + USAGE_WINDOW_MS - now)}.`,
-    };
+    return `You've used all ${user} of your ${label} for today. Try again in ${formatDuration(mine.oldest! + USAGE_WINDOW_MS - now)}.`;
   }
   const everyone = sql
     .exec<{ count: number; oldest: number | null }>(
@@ -116,20 +114,9 @@ export function takeUsage(
     )
     .one();
   if (everyone.count >= shared) {
-    return {
-      ok: false,
-      reason: `I've used all ${shared} of my ${label} for today across everyone. Try again in ${formatDuration(everyone.oldest! + USAGE_WINDOW_MS - now)}.`,
-    };
+    return `I've used all ${shared} of my ${label} for today across everyone. Try again in ${formatDuration(everyone.oldest! + USAGE_WINDOW_MS - now)}.`;
   }
-  const { id } = sql
-    .exec<{ id: number }>(
-      'INSERT INTO usage (kind, user_id, at) VALUES (?, ?, ?) RETURNING id',
-      kind,
-      userId,
-      now,
-    )
-    .one();
-  return { ok: true, refund: () => void sql.exec('DELETE FROM usage WHERE id = ?', id) };
+  return undefined;
 }
 
 function formatDuration(ms: number) {

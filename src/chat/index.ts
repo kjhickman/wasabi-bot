@@ -16,7 +16,7 @@ import {
   snowflakeTime,
   withFiles,
 } from '../discord.ts';
-import type { CommandEnv } from '../env.ts';
+import type { Runner } from '../commands/runner.ts';
 import { log, preview } from '../log.ts';
 import type { ResponseInputItem, Tool } from '../openai.ts';
 import type { Usage } from '../usage.ts';
@@ -39,9 +39,8 @@ type Message = Pick<APIMessage, 'author' | 'content' | 'mentions'>;
 export interface ChatOptions {
   bot: APIUser;
   token: string;
-  env: CommandEnv;
-  sql: SqlStorage;
   usage: Usage;
+  runner: Runner;
   signal?: AbortSignal;
 }
 
@@ -62,7 +61,7 @@ export function replyToMessage(message: GatewayMessageCreateDispatchData, option
 
 async function reply(
   message: GatewayMessageCreateDispatchData,
-  { bot, token, env, sql, usage, signal = AbortSignal.timeout(REPLY_TIMEOUT_MS) }: ChatOptions,
+  { bot, token, usage, runner, signal = AbortSignal.timeout(REPLY_TIMEOUT_MS) }: ChatOptions,
   span: Span,
 ) {
   const dm = !message.guild_id;
@@ -123,9 +122,8 @@ async function reply(
       bot,
       dm,
       typing,
-      env,
-      sql,
-      openai: use.openai,
+      runner,
+      use,
       userId,
       guildId: message.guild_id,
       image,
@@ -143,7 +141,7 @@ async function reply(
 }
 
 async function generate(messages: Message[], conversation: Conversation) {
-  const { bot, dm, typing, openai, signal } = conversation;
+  const { bot, dm, typing, use, signal } = conversation;
   const instructions = systemPrompt(displayName(bot), dm);
   const input = messages.flatMap((message): ResponseInputItem[] => {
     const text = readable(message);
@@ -159,7 +157,7 @@ async function generate(messages: Message[], conversation: Conversation) {
   let lastResult: string | undefined;
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-    const response = await openai.respond(
+    const response = await use.openai.respond(
       {
         instructions,
         input,

@@ -6,10 +6,12 @@ import {
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { addressesBot, replyToMessage, type ChatOptions } from '../src/chat/index.ts';
+import { conch as conchCommand } from '../src/commands/conch.ts';
 import { radio } from '../src/commands/radio.ts';
+import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import type { CallOptions, ModelResponse } from '../src/openai.ts';
-import { createUsage, type Usage } from '../src/usage.ts';
+import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
 import { chooseArgs, snowflake } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
@@ -92,11 +94,23 @@ function sentReply() {
 }
 
 function options(extra: Partial<ChatOptions> = {}): ChatOptions {
-  return { bot, token, env, sql, usage, ...extra };
+  const using = extra.usage ?? usage;
+  return { bot, token, usage: using, runner: createRunner(env, using), ...extra };
 }
 
 function chatSpan() {
   return spans.find((span) => span.name === 'chat')!;
+}
+
+function span(name: string) {
+  return spans.find((span) => span.name === name)?.attributes;
+}
+
+// Holds Uses until the limit refuses, so it leaves none.
+function usesLeft(kind: UsageKind, userId = kyle.id) {
+  let left = 0;
+  while (usage.hold(kind, userId).ok) left++;
+  return left;
 }
 
 beforeEach(() => {
@@ -606,6 +620,8 @@ describe('replyToMessage', () => {
         attachments: [],
       });
       expect(sentForm().has('files[0]')).toBe(false);
+      expect(span('/caption')).toEqual({ outcome: 'ok', use: 'covered' });
+      expect(usesLeft('text')).toBe(99);
     });
 
     it('tells the model when there is no image to caption', async () => {
@@ -696,5 +712,98 @@ describe('replyToMessage', () => {
       outcome: 'ok',
     });
     expect(chatSpan().attributes['ageMs']).toBeGreaterThanOrEqual(2_000);
+  });
+});
+
+describe('Commands a Chat Reply runs', () => {
+  it('covers a text Command with the Chat Reply’s one text Use', async () => {
+    respond = (request) =>
+      answered(request)
+        ? textResponse('The conch says yes')
+        : toolCalls(['conch', { question: 'Is Overwatch good?' }]);
+
+    await replyToMessage(mention, options());
+
+    expect(openai.calls.map((call) => call.operation)).toEqual(['respond', 'decide', 'respond']);
+    expect(span('/conch')).toEqual({ outcome: 'ok', use: 'covered' });
+    expect(chatSpan().attributes['use']).toBe('counted');
+    expect(usesLeft('text')).toBe(99);
+  });
+
+  it('holds a separate image Use for an image Command, which counts once it asks for the image', async () => {
+    respond = (request) =>
+      answered(request)
+        ? textResponse('Here you go!')
+        : toolCalls(['imagine', { prompt: 'a frog' }]);
+
+    await replyToMessage(mention, options());
+
+    expect(openai.calls.map((call) => call.operation)).toEqual([
+      'respond',
+      'generateImage',
+      'respond',
+    ]);
+    expect(span('/imagine')).toEqual({ outcome: 'ok', use: 'counted' });
+    expect(usesLeft('image')).toBe(49);
+    expect(usesLeft('text')).toBe(99);
+  });
+
+  it('refunds the image Use when the image Command fails before asking for the image', async () => {
+    respond = (request) =>
+      answered(request)
+        ? textResponse('Attach an image first')
+        : toolCalls(['edit', { prompt: 'add a hat' }]);
+
+    await replyToMessage(mention, options());
+
+    expect(requests()[1]!.input.at(-1)).toEqual({
+      type: 'function_call_output',
+      call_id: 'call_0',
+      output: 'Error: Upload a PNG, JPEG, or WebP image to edit.',
+    });
+    expect(openai.calls.map((call) => call.operation)).toEqual(['respond', 'respond']);
+    expect(span('/edit')).toEqual({ outcome: 'command_error', use: 'refunded' });
+    expect(usesLeft('image')).toBe(50);
+  });
+
+  it('tells the model why, over the image limit, without asking for the image', async () => {
+    for (let i = 0; i < 50; i++) usage.hold('image', kyle.id);
+    respond = (request) =>
+      answered(request)
+        ? textResponse('You are out of images')
+        : toolCalls(['imagine', { prompt: 'a frog' }]);
+
+    await replyToMessage(mention, options());
+
+    expect(requests()[1]!.input.at(-1)).toEqual({
+      type: 'function_call_output',
+      call_id: 'call_0',
+      output: "Error: You've used all 50 of your images for today. Try again in 24h 0m.",
+    });
+    expect(openai.calls.map((call) => call.operation)).toEqual(['respond', 'respond']);
+    expect(span('/imagine')).toBeUndefined();
+    expect(sentReply().content).toBe('You are out of images\n-# used /imagine');
+  });
+
+  it('logs a Command that crashes once, as a failed Command, and tells the model it failed', async () => {
+    vi.spyOn(conchCommand, 'execute').mockRejectedValue(new Error('boom'));
+    respond = (request) =>
+      answered(request)
+        ? textResponse('The conch is broken')
+        : toolCalls(['conch', { question: 'Is Overwatch good?' }]);
+
+    await replyToMessage(mention, options());
+
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Command failed',
+        command: '/conch',
+        userId: '200',
+        guildId: '1',
+        error: expect.objectContaining({ message: 'boom' }),
+      }),
+    );
+    expect(requests()[1]!.input.at(-1)).toMatchObject({ output: 'Error: the command failed.' });
+    expect(span('/conch')).toEqual({ outcome: 'error', use: 'covered' });
   });
 });

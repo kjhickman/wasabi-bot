@@ -5,10 +5,8 @@ import {
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { caption } from '../src/commands/caption.ts';
-import { CommandError } from '../src/commands/command.ts';
-import { imagine } from '../src/commands/image.ts';
 import { radio } from '../src/commands/radio.ts';
+import { createRunner } from '../src/commands/runner.ts';
 import {
   commandTools,
   offers,
@@ -17,14 +15,15 @@ import {
   type ToolContext,
 } from '../src/chat/tools.ts';
 import type { CommandEnv } from '../src/env.ts';
-import { createOpenAI } from '../src/openai.ts';
-import { takeUsage } from '../src/usage.ts';
+import { createUsage } from '../src/usage.ts';
 import { chooseArgs } from './fixtures/builders.ts';
+import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const env = {} as CommandEnv;
 const signal = new AbortController().signal;
 const replyFlag = { type: 'boolean', description: expect.any(String) };
+let openai: ReturnType<typeof fakeOpenAI>;
 let context: ToolContext;
 function definition(extra: object) {
   return {
@@ -35,17 +34,22 @@ function definition(extra: object) {
   } as RESTPostAPIChatInputApplicationCommandsJSONBody;
 }
 
+// A Chat Reply's context, holding its text Use with the model provider answering from `fake`.
+function chatReply(fake = fakeOpenAI()): ToolContext {
+  openai = fake;
+  const usage = createUsage(sqlStorage(), openai);
+  const hold = usage.hold('text', '200');
+  if (!hold.ok) throw new Error(hold.reason);
+  return { runner: createRunner(env, usage), use: hold.use, userId: '200', signal };
+}
+
 beforeEach(() => {
-  const openai = createOpenAI({ OPENAI_API_KEY: 'test-key' })!;
-  context = { env, sql: sqlStorage(), openai, userId: '200', signal };
+  context = chatReply();
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
-function imageUses() {
-  return context.sql.exec("SELECT * FROM usage WHERE kind = 'image'").toArray().length;
-}
-
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -224,28 +228,17 @@ describe('runCommandTool', () => {
   });
 
   it('passes on the files a command makes and tells the model they are attached', async () => {
-    const file = new File(['png'], 'image.png', { type: 'image/png' });
-    vi.spyOn(imagine, 'execute').mockResolvedValue({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: '> a frog' },
-      files: [file],
-    });
+    const result = await runCommandTool('imagine', JSON.stringify({ prompt: 'a frog' }), context);
 
-    expect(await runCommandTool('imagine', JSON.stringify({ prompt: 'a frog' }), context)).toEqual({
+    expect(result).toEqual({
       output: '> a frog\nThe image is attached to your reply.',
-      files: [file],
+      files: [expect.objectContaining({ name: 'image.png', type: 'image/png' })],
     });
-    expect(imageUses()).toBe(1);
+    expect(await result.files[0]!.text()).toBe('image');
   });
 
   it('hands back the command’s own text as the reply when the model asks for it', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.9);
-    const file = new File(['png'], 'image.png', { type: 'image/png' });
-    vi.spyOn(imagine, 'execute').mockResolvedValue({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: '> a frog' },
-      files: [file],
-    });
 
     expect(
       await runCommandTool(
@@ -266,33 +259,9 @@ describe('runCommandTool', () => {
       ),
     ).toEqual({
       output: '> a frog\nThe image is attached to your reply.',
-      files: [file],
+      files: [expect.objectContaining({ name: 'image.png' })],
       reply: '> a frog',
     });
-  });
-
-  it('does not count an image the command failed to make', async () => {
-    vi.spyOn(imagine, 'execute').mockRejectedValue(
-      new CommandError("I couldn't make that image. Try again."),
-    );
-
-    await runCommandTool('imagine', JSON.stringify({ prompt: 'a frog' }), context);
-
-    expect(imageUses()).toBe(0);
-  });
-
-  it('refuses an image over the daily limit without running the command', async () => {
-    for (let i = 0; i < 50; i++) takeUsage(context.sql, 'image', context.userId);
-    const execute = vi.spyOn(imagine, 'execute');
-
-    const { output } = await runCommandTool(
-      'imagine',
-      JSON.stringify({ prompt: 'a frog' }),
-      context,
-    );
-
-    expect(output).toMatch(/^Error: You've used all 50 of your images for today\. Try again in /);
-    expect(execute).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -309,7 +278,7 @@ describe('runCommandTool', () => {
       JSON.stringify({ ...chooseArgs, option1: 'a'.repeat(101) }),
       'Error: option1 must be 1 to 100 characters long.',
     ],
-    ['invalid JSON', 'choose', '{', 'Error: the command failed.'],
+    ['invalid JSON', 'choose', '{', 'Error: the arguments were not valid JSON.'],
   ])('returns an error for %s', async (_, name, args, expected) => {
     expect(await runCommandTool(name, args, context)).toEqual({
       output: expected,
@@ -326,27 +295,14 @@ describe('runCommandTool', () => {
       url: 'https://cdn.discordapp.com/attachments/42/700/cat.png',
       proxy_url: 'https://media.discordapp.net/attachments/42/700/cat.png',
     };
-    const execute = vi.spyOn(caption, 'execute').mockResolvedValue({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: 'Me when the build passes' },
-      files: [new File(['png'], 'cat.png', { type: 'image/png' })],
-    });
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array([137, 80, 78, 71])));
+    context = chatReply(fakeOpenAI({ respond: () => textResponse('Me when the build passes') }));
 
     expect(await runCommandTool('caption', '{}', { ...context, image })).toEqual({
       output: 'Me when the build passes',
       files: [],
     });
-    expect(context.sql.exec('SELECT * FROM usage').toArray()).toEqual([]);
-    expect(execute).toHaveBeenCalledExactlyOnceWith(
-      {
-        id: '0',
-        type: ApplicationCommandType.ChatInput,
-        name: 'caption',
-        options: [{ name: 'image', type: ApplicationCommandOptionType.Attachment, value: '700' }],
-        resolved: { attachments: { '700': image } },
-      },
-      { env, signal, guildId: undefined, userId: '200', openai: context.openai },
-    );
+    expect(JSON.stringify(openai.calls[0]!.body)).toContain(image.url);
   });
 });
 
