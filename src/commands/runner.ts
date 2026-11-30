@@ -64,7 +64,13 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
             ran = { outcome: 'error' };
           }
         } finally {
-          if (settle) span.setAttribute('use', settle());
+          if (settle) {
+            try {
+              span.setAttribute('use', settle());
+            } catch (error) {
+              log.error('Settling a Use failed', { command, userId, guildId, error });
+            }
+          }
         }
         span.setAttribute('outcome', ran.outcome);
         return ran;

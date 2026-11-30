@@ -300,6 +300,38 @@ describe('running Slash Commands', () => {
     expect(span('interaction /conch')).toMatchObject({ outcome: 'error' });
   });
 
+  it('still replies, and logs it, when settling the Command’s Use fails', async () => {
+    const failing: Usage = {
+      hold: (kind) => ({
+        ok: true,
+        use: {
+          kind,
+          openai,
+          settle: () => {
+            throw new Error('SQLITE_FULL');
+          },
+        },
+      }),
+    };
+
+    await handle(conch({ guild_id: '300', member: { user: { id: '200' } } }), failing);
+
+    expect(callbacks()).toEqual([
+      { type: InteractionResponseType.ChannelMessageWithSource, data: { content: 'Yes' } },
+    ]);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Settling a Use failed',
+        command: '/conch',
+        userId: '200',
+        guildId: '300',
+        error: expect.objectContaining({ message: 'SQLITE_FULL' }),
+      }),
+    );
+    expect(span('/conch')).toEqual({ outcome: 'ok' });
+    expect(span('interaction /conch')).toMatchObject({ outcome: 'ok' });
+  });
+
   it('starts a deferred Command without waiting for Discord to accept "thinking"', async () => {
     let accept!: () => void;
     fetchMock.mockImplementation(async (url) => {
