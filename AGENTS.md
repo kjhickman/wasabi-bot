@@ -22,8 +22,6 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` for setup a
 - `voice/`: the radio's container image and its server, which holds the voice connection and streams the station. It has its own `package.json`; `npm install` at the root installs it too.
 - `test/`: Vitest tests and fixtures
 
-Before committing, run `npm run check` and `npm test`. After editing `wrangler.jsonc`, rerun `npm install` to regenerate the Worker types. `npm run dev` and `npm run deploy` build the container image, so Docker must be running.
-
 ## Investigating issues
 
 Production is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrangler` to inspect it:
@@ -33,3 +31,9 @@ Production is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrang
 - `npx wrangler deployments list --env prod` / `npx wrangler secret list --env prod`
 - `cf cli search "<task>"`: finds the right `cf` command. Then run `<command> --help`.
 - `cf docs search "<question>"`: searches the Cloudflare docs
+
+## Working here
+
+- Verify with `npm run check` and `npm test`
+- After editing `wrangler.jsonc`, rerun `npm install` to regenerate the Worker types
+- Commit messages are one lowercase line, aiming for 50 characters and never over 72, with no body
