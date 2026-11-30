@@ -37,6 +37,7 @@ Production is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrang
 
 - Verify with `npm run check` and `npm test`
 - Pushing to `main` deploys to prod: CI verifies the push, then runs `npm run deploy`
+- Dependencies are pinned to exact versions. When upgrading, pin `wrangler` and `miniflare` to the exact versions `@cloudflare/vite-plugin` depends on, and pin `tsrs` and the `vite` and `vitest` overrides to the versions `vite-plus` depends on. This keeps one copy of each in the tree. `npm ls wrangler miniflare tsrs vitest vite` confirms it.
 
 ## Agent skills
 
