@@ -53,7 +53,7 @@ export function createOpenAI({
       traced(
         'openai.response',
         MODELS.text,
-        () => client.responses.create({ ...body, model: MODELS.text }, request(options)),
+        () => client.responses.create({ ...body, model: MODELS.text }, sdkOptions(options)),
         (response) => ({ status: response.status, ...textTokens(response.usage) }),
         (response) => response,
       ),
@@ -61,7 +61,7 @@ export function createOpenAI({
       traced(
         'openai.decision',
         MODELS.decision,
-        () => client.decisions.create({ ...body, model: MODELS.decision }, request(options)),
+        () => client.decisions.create({ ...body, model: MODELS.decision }, sdkOptions(options)),
         (decision) => textTokens(decision.usage),
         (decision) => decision,
       ),
@@ -69,22 +69,22 @@ export function createOpenAI({
       traced(
         'openai.image.generate',
         MODELS.image,
-        () => client.images.generate({ ...body, model: MODELS.image }, request(options)),
+        () => client.images.generate({ ...body, model: MODELS.image }, sdkOptions(options)),
         imageTokens,
-        bytes,
+        decodeImage,
       ),
     editImage: (body, options) =>
       traced(
         'openai.image.edit',
         MODELS.image,
-        () => client.images.edit({ ...body, model: MODELS.image }, request(options)),
+        () => client.images.edit({ ...body, model: MODELS.image }, sdkOptions(options)),
         imageTokens,
-        bytes,
+        decodeImage,
       ),
   };
 }
 
-function request({ signal, timeoutMs, retries }: CallOptions) {
+function sdkOptions({ signal, timeoutMs, retries }: CallOptions) {
   return {
     signal,
     ...(timeoutMs !== undefined && { timeout: timeoutMs }),
@@ -139,7 +139,7 @@ function imageTokens({ usage }: ImagesResponse): Attributes {
   return { inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens };
 }
 
-function bytes(images: ImagesResponse) {
+function decodeImage(images: ImagesResponse) {
   const base64 = images.data?.[0]?.b64_json;
   if (!base64) throw new Error('OpenAI returned no image');
   return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));

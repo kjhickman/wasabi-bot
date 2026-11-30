@@ -14,7 +14,7 @@ export interface Caller {
   cover?: Use | undefined;
 }
 
-export type Ran =
+export type RunResult =
   | { outcome: 'ok'; response: CommandResponse }
   | { outcome: 'command_error'; message: string }
   | { outcome: 'error' };
@@ -24,7 +24,7 @@ export type Admission =
       ok: true;
       deferred: boolean;
       // Never rejects, and settles the Command's Use, so every admitted Command must be run.
-      run(signal: AbortSignal, acknowledge?: () => Promise<void>): Promise<Ran>;
+      run(signal: AbortSignal, acknowledge?: () => Promise<void>): Promise<RunResult>;
     }
   | { ok: false; refusal: 'unknown' | 'not_set_up' | 'limited'; reason: string };
 
@@ -37,7 +37,7 @@ type Execute = (context: CommandContext) => CommandResponse | Promise<CommandRes
 type Settle = () => 'counted' | 'refunded' | 'covered';
 
 export function createRunner(env: CommandEnv, usage: Usage): Runner {
-  const admitted = (
+  const prepareRun = (
     data: CommandData,
     { userId, guildId }: Caller,
     deferred: boolean,
@@ -49,20 +49,20 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
     run(signal, acknowledge) {
       const command = commandName(data);
       return tracing.enterSpan(command, async (span) => {
-        let ran: Ran;
+        let result: RunResult;
         try {
           const context = { env, signal, userId, guildId, ...(acknowledge && { acknowledge }) };
-          ran = { outcome: 'ok', response: await execute(context) };
+          result = { outcome: 'ok', response: await execute(context) };
         } catch (error) {
           if (error instanceof CommandError) {
-            ran = { outcome: 'command_error', message: error.message };
+            result = { outcome: 'command_error', message: error.message };
           } else {
             // A Command stopped by its signal, like when Discord refuses "thinking", didn't crash.
             if (!signal.aborted) {
               const input = 'options' in data ? preview(JSON.stringify(data.options)) : undefined;
               log.error('Command failed', { command, userId, guildId, error, input });
             }
-            ran = { outcome: 'error' };
+            result = { outcome: 'error' };
           }
         } finally {
           if (settle) {
@@ -73,8 +73,8 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
             }
           }
         }
-        span.setAttribute('outcome', ran.outcome);
-        return ran;
+        span.setAttribute('outcome', result.outcome);
+        return result;
       });
     },
   });
@@ -84,13 +84,13 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
       if (data.type === ApplicationCommandType.Message) {
         const command = messageCommands.find((command) => command.definition.name === data.name);
         if (!command) return unknown;
-        return admitted(data, caller, false, (context) => command.execute(data, context));
+        return prepareRun(data, caller, false, (context) => command.execute(data, context));
       }
       const command = getCommand(data.name);
       if (!command) return unknown;
       const deferred = command.deferred ?? false;
       if (!command.kind) {
-        return admitted(data, caller, deferred, (context) => command.execute(data, context));
+        return prepareRun(data, caller, deferred, (context) => command.execute(data, context));
       }
       const { cover } = caller;
       let use: { openai: OpenAIClient; settle: Settle };
@@ -104,7 +104,7 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
       }
       const { openai, settle } = use;
       const execute: Execute = (context) => command.execute(data, { ...context, openai });
-      return admitted(data, caller, deferred, execute, settle);
+      return prepareRun(data, caller, deferred, execute, settle);
     },
   };
 }

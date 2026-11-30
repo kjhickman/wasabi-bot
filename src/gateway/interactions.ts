@@ -168,21 +168,21 @@ async function answer(
     refused.signal,
     budget > 0 ? AbortSignal.timeout(budget) : AbortSignal.abort(),
   ]);
-  const [ok, ran] = await Promise.all([
+  const [ok, result] = await Promise.all([
     acknowledged,
     admission.run(signal, async () => {
       if (!(await acknowledge())) throw new Error('Discord did not accept the deferral');
     }),
   ]);
-  if (!ok || ran.outcome === 'error') {
+  if (!ok || result.outcome === 'error') {
     span.setAttribute('outcome', 'error');
     return;
   }
   const deferred = acknowledgment !== undefined;
   span.setAttribute('deferred', deferred);
-  const response = ran.outcome === 'ok' ? ran.response : ephemeral(ran.message);
+  const response = result.outcome === 'ok' ? result.response : ephemeral(result.message);
   const sent = deferred ? await edit(response) : await callback(response);
-  span.setAttribute('outcome', sent ? ran.outcome : 'error');
+  span.setAttribute('outcome', sent ? result.outcome : 'error');
 }
 
 async function suggest(

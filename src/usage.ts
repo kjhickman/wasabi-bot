@@ -46,35 +46,35 @@ export function createUsage(
           now,
         )
         .one();
-      let sent = false;
+      let counted = false;
       let settled = false;
-      const send = ({ signal }: CallOptions) => {
+      const markCounted = ({ signal }: CallOptions) => {
         if (settled) throw new Error(`This ${kind} Use is already settled`);
         signal.throwIfAborted();
-        sent = true;
+        counted = true;
       };
       const client: OpenAIClient = {
         async respond(body, options) {
-          send(options);
+          markCounted(options);
           return openai.respond(body, options);
         },
         async decide(body, options) {
-          send(options);
+          markCounted(options);
           return openai.decide(body, options);
         },
         async generateImage(body, options) {
-          send(options);
+          markCounted(options);
           return openai.generateImage(body, options);
         },
         async editImage(body, options) {
-          send(options);
+          markCounted(options);
           return openai.editImage(body, options);
         },
       };
       const settle = () => {
-        if (!settled && !sent) sql.exec('DELETE FROM usage WHERE id = ?', id);
+        if (!settled && !counted) sql.exec('DELETE FROM usage WHERE id = ?', id);
         settled = true;
-        return sent ? 'counted' : 'refunded';
+        return counted ? 'counted' : 'refunded';
       };
       return { ok: true, use: { kind, openai: client, settle } };
     },

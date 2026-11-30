@@ -209,10 +209,10 @@ export async function runCommandTool(
     return failure('the command failed.');
   }
   if (!admission.ok) return failure(admission.reason);
-  const ran = await admission.run(signal);
-  if (ran.outcome === 'command_error') return failure(ran.message);
-  if (ran.outcome === 'error') return failure('the command failed.');
-  const { response } = ran;
+  const result = await admission.run(signal);
+  if (result.outcome === 'command_error') return failure(result.message);
+  if (result.outcome === 'error') return failure('the command failed.');
+  const { response } = result;
   const files = command.textOnlyInChat ? [] : (response.files ?? []);
   const note = files.length ? '\nThe image is attached to your reply.' : '';
   const content = response.data.content ?? '';
