@@ -276,6 +276,28 @@ describe('replyToMessage', () => {
     );
   });
 
+  it('asks each round with only what came before it', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    respond = (request) =>
+      answered(request) ? textResponse('Overwatch it is') : toolCalls(['choose', chooseArgs]);
+
+    await replyToMessage(mention, options());
+
+    const [first, second] = requests();
+    expect(first!.input).toEqual([
+      { role: 'user', content: 'Kyle: @WasabiBot what should we play?' },
+    ]);
+    expect(second!.input).toEqual([
+      { role: 'user', content: 'Kyle: @WasabiBot what should we play?' },
+      expect.objectContaining({ type: 'function_call', call_id: 'call_0' }),
+      {
+        type: 'function_call_output',
+        call_id: 'call_0',
+        output: 'Choosing between: WoW, Overwatch\nI choose **Overwatch**!',
+      },
+    ]);
+  });
+
   it('sends a command’s result as the reply, without asking the model again, when the model says to', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.9);
     let typing = 0;

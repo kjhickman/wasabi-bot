@@ -36,7 +36,8 @@ const defaults: Handlers = {
 export function fakeOpenAI(handlers: Partial<Handlers> = {}) {
   const calls: Call[] = [];
   const operation = (name: Operation) => (body: unknown, options: CallOptions) => {
-    calls.push({ operation: name, body });
+    // A copy, since callers like the Chat Reply keep adding to the input they sent.
+    calls.push({ operation: name, body: structuredClone(body) });
     const handler = (handlers[name] ?? defaults[name]) as (
       body: unknown,
       options: CallOptions,
