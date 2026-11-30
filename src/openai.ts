@@ -54,29 +54,33 @@ export function createOpenAI({
         'openai.response',
         MODELS.text,
         () => client.responses.create({ ...body, model: MODELS.text }, request(options)),
-        (response) => textAttributes(response.status, response.usage),
+        (response) => ({ status: response.status, ...textTokens(response.usage) }),
+        (response) => response,
       ),
     decide: (body, options) =>
       traced(
         'openai.decision',
         MODELS.decision,
         () => client.decisions.create({ ...body, model: MODELS.decision }, request(options)),
-        (decision) => textAttributes('completed', decision.usage),
+        (decision) => textTokens(decision.usage),
+        (decision) => decision,
       ),
     generateImage: (body, options) =>
       traced(
         'openai.image.generate',
         MODELS.image,
         () => client.images.generate({ ...body, model: MODELS.image }, request(options)),
-        imageAttributes,
-      ).then(bytes),
+        imageTokens,
+        bytes,
+      ),
     editImage: (body, options) =>
       traced(
         'openai.image.edit',
         MODELS.image,
         () => client.images.edit({ ...body, model: MODELS.image }, request(options)),
-        imageAttributes,
-      ).then(bytes),
+        imageTokens,
+        bytes,
+      ),
   };
 }
 
@@ -90,27 +94,32 @@ function request({ signal, timeoutMs, retries }: CallOptions) {
 
 type Attributes = Record<string, string | number | undefined>;
 
-function traced<T>(
+// Only a response says how it ended, so any other call that comes back has completed. A call
+// that rejects, or whose result can't be used, has failed.
+function traced<R, T>(
   name: string,
   model: string,
-  send: () => Promise<T>,
-  attributes: (result: T) => Attributes,
+  send: () => Promise<R>,
+  attributes: (response: R) => Attributes,
+  result: (response: R) => T,
 ) {
   return tracing.enterSpan(name, async (span) => {
     span.setAttribute('model', model);
-    const result = await send().catch((error: unknown) => {
+    try {
+      const response = await send();
+      span.setAttributes({ status: 'completed', ...attributes(response) });
+      return result(response);
+    } catch (error) {
+      span.setAttribute('status', 'error');
       if (error instanceof OpenAI.APIError && error.code === 'moderation_blocked') {
         throw new ModerationBlockedError(error.message, { cause: error });
       }
       throw error;
-    });
-    span.setAttributes(attributes(result));
-    return result;
+    }
   });
 }
 
-function textAttributes(
-  status: string | undefined,
+function textTokens(
   usage:
     | {
         input_tokens: number;
@@ -120,19 +129,14 @@ function textAttributes(
     | undefined,
 ): Attributes {
   return {
-    status,
     inputTokens: usage?.input_tokens,
     outputTokens: usage?.output_tokens,
     reasoningTokens: usage?.output_tokens_details.reasoning_tokens,
   };
 }
 
-function imageAttributes({ usage }: ImagesResponse): Attributes {
-  return {
-    status: 'completed',
-    inputTokens: usage?.input_tokens,
-    outputTokens: usage?.output_tokens,
-  };
+function imageTokens({ usage }: ImagesResponse): Attributes {
+  return { inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens };
 }
 
 function bytes(images: ImagesResponse) {

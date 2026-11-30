@@ -36,11 +36,11 @@ describe('createOpenAI', () => {
 });
 
 describe('respond', () => {
-  it('asks the text model and traces the response', async () => {
+  it('asks the text model and traces the response, with the status it ended in', async () => {
     answer = () =>
       Response.json({
         object: 'response',
-        status: 'completed',
+        status: 'incomplete',
         output: [
           { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Hi' }] },
         ],
@@ -60,7 +60,7 @@ describe('respond', () => {
         name: 'openai.response',
         attributes: {
           model: 'gpt-6.1-terra',
-          status: 'completed',
+          status: 'incomplete',
           inputTokens: 12,
           outputTokens: 3,
           reasoningTokens: 1,
@@ -138,12 +138,16 @@ describe('generateImage', () => {
   it.each([
     { created: 0, data: [] },
     { created: 0, data: [{ url: 'https://example.com/a.png' }] },
-  ])('rejects when no image comes back: %j', async (body) => {
-    answer = () => Response.json(body);
+  ])('rejects, and traces an error, when no image comes back: %j', async (body) => {
+    answer = () =>
+      Response.json({ ...body, usage: { input_tokens: 9, output_tokens: 0, total_tokens: 9 } });
 
     await expect(openai.generateImage({ prompt: 'a frog' }, { signal })).rejects.toThrow(
       'OpenAI returned no image',
     );
+    expect(spans.map(({ attributes }) => attributes)).toEqual([
+      { model: 'gpt-image-2.5-flare', status: 'error', inputTokens: 9, outputTokens: 0 },
+    ]);
   });
 });
 
@@ -198,6 +202,19 @@ describe.each<[string, (signal: AbortSignal) => Promise<unknown>]>([
       );
 
     await expect(call(signal)).rejects.toBeInstanceOf(ModerationBlockedError);
+  });
+
+  it('traces a failed call with an error status', async () => {
+    answer = () =>
+      Response.json(
+        { error: { message: 'Bad request', type: 'invalid_request_error' } },
+        { status: 400 },
+      );
+
+    await expect(call(signal)).rejects.toThrow('Bad request');
+    expect(spans.map(({ attributes }) => attributes)).toEqual([
+      { model: expect.any(String), status: 'error' },
+    ]);
   });
 });
 
