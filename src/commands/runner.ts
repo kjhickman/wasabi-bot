@@ -2,6 +2,7 @@ import { tracing } from 'cloudflare:workers';
 import { ApplicationCommandType } from 'discord-api-types/v10';
 import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
+import type { OpenAIClient } from '../openai.ts';
 import type { Usage, Use } from '../usage.ts';
 import { CommandError, type CommandContext, type CommandResponse } from './command.ts';
 import { commandName, getCommand, messageCommands, type CommandData } from './index.ts';
@@ -92,14 +93,16 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
         return admitted(data, caller, deferred, (context) => command.execute(data, context));
       }
       const { cover } = caller;
+      let use: { openai: OpenAIClient; settle: Settle };
       if (cover?.kind === command.kind) {
-        const { openai } = cover;
-        const execute: Execute = (context) => command.execute(data, { ...context, openai });
-        return admitted(data, caller, deferred, execute, () => 'covered');
+        // Whoever holds the covering Use settles it.
+        use = { openai: cover.openai, settle: () => 'covered' };
+      } else {
+        const hold = usage.hold(command.kind, caller.userId);
+        if (!hold.ok) return { ok: false, refusal: hold.refusal, reason: hold.reason };
+        use = hold.use;
       }
-      const hold = usage.hold(command.kind, caller.userId);
-      if (!hold.ok) return { ok: false, refusal: hold.refusal, reason: hold.reason };
-      const { openai, settle } = hold.use;
+      const { openai, settle } = use;
       const execute: Execute = (context) => command.execute(data, { ...context, openai });
       return admitted(data, caller, deferred, execute, settle);
     },
