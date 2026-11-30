@@ -31,7 +31,7 @@ export default defineConfig({
   plugins: [cloudflare(), startGateway],
   fmt: {
     singleQuote: true,
-    ignorePatterns: ['worker-configuration.d.ts'],
+    ignorePatterns: ['worker-configuration.d.ts', '.agents/**'],
   },
   lint: {
     ignorePatterns: ['worker-configuration.d.ts'],
