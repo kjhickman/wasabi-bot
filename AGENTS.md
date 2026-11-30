@@ -37,7 +37,6 @@ Production is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrang
 
 - Verify with `npm run check` and `npm test`
 - Pushing to `main` deploys to prod: CI verifies the push, then runs `npm run deploy`
-- Tautological tests are considered harmful
 
 ## Agent skills
 
