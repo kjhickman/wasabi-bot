@@ -8,7 +8,8 @@
     "check": "vp check && tsrs --noEmit && tsrs --noEmit -p voice",
     "test": "vp test run",
     "deploy": "CLOUDFLARE_ENV=prod vp build && wrangler deploy --secrets-file .dev.vars.prod",
-    "postinstall": "wrangler types --include-env false && npm ci --prefix voice --no-audit --no-fund"
+    "postinstall": "wrangler types --include-env false && npm ci --prefix voice --no-audit --no-fund",
+    "prepare": "vp config --no-agent"
   },
   "dependencies": {
     "hono": "4.13.13",

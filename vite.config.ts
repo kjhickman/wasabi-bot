@@ -36,4 +36,7 @@ export default defineConfig({
   lint: {
     ignorePatterns: ['worker-configuration.d.ts'],
   },
+  staged: {
+    '*': 'vp check --fix',
+  },
 });
