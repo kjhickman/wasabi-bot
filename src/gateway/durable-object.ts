@@ -91,7 +91,7 @@ export class DiscordGateway extends DurableObject<Env> {
   }
 
   async stop() {
-    await this.halt(null);
+    await this.stopWith(null);
     return this.status();
   }
 
@@ -123,7 +123,7 @@ export class DiscordGateway extends DurableObject<Env> {
     if (!this.lifecycle.started) return this.status();
     const token = this.env.DISCORD_BOT_TOKEN;
     if (!token || !this.env.GATEWAY_CONTROL_TOKEN) {
-      await this.halt(
+      await this.stopWith(
         'Set DISCORD_BOT_TOKEN and GATEWAY_CONTROL_TOKEN before starting the Gateway.',
       );
       return this.status();
@@ -167,8 +167,8 @@ export class DiscordGateway extends DurableObject<Env> {
     this.save();
   }
 
-  private async halt(error: string | null) {
-    if (error) log.error('Gateway halted', { reason: error });
+  private async stopWith(error: string | null) {
+    if (error) log.error('Gateway stopped itself', { reason: error });
     else log.info('Gateway stopped');
     this.update({ started: false, session: null, retryAt: 0, error });
     this.disconnect();
@@ -239,7 +239,7 @@ export class DiscordGateway extends DurableObject<Env> {
       });
       if (stale()) return;
       if (response.status === 401 || response.status === 403) {
-        return await this.halt(
+        return await this.stopWith(
           `Discord rejected Gateway discovery (${response.status}); check DISCORD_BOT_TOKEN.`,
         );
       }
@@ -257,7 +257,7 @@ export class DiscordGateway extends DurableObject<Env> {
       const gateway = await response.json<RESTGetAPIGatewayBotResult>();
       if (stale()) return;
       if (gateway.shards > 1) {
-        return await this.halt(
+        return await this.stopWith(
           'Discord recommends multiple shards; this deployment supports one shard.',
         );
       }
@@ -313,7 +313,7 @@ export class DiscordGateway extends DurableObject<Env> {
       onClose: (code, resumable, reason) => {
         if (!this.lifecycle.started) return;
         if (FATAL_CLOSE_CODES.has(code)) {
-          void this.halt(
+          void this.stopWith(
             `Discord closed the Gateway (${code}); check the bot token, intents, and shard configuration, then start it again.`,
           );
           return;
