@@ -35,6 +35,20 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: ['worker-configuration.d.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['openai', 'openai/**'],
+              message: 'Reach the model provider through src/openai.ts.',
+            },
+          ],
+        },
+      ],
+    },
+    overrides: [{ files: ['src/openai.ts'], rules: { 'no-restricted-imports': 'off' } }],
   },
   staged: {
     '*': 'vp check --fix',
