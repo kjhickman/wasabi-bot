@@ -1,13 +1,10 @@
 import { ApplicationCommandOptionType, ApplicationCommandType } from 'discord-api-types/v10';
-import OpenAI from 'openai';
-import type { ImagesResponse } from 'openai/resources/images';
 import { attachmentOption, download, MAX_UPLOAD_BYTES, stringOption } from '../discord.ts';
 import { log, preview } from '../log.ts';
-import { MODELS } from '../openai.ts';
+import { ModerationBlockedError } from '../openai.ts';
 import { CommandError, reply, type SlashCommand } from './command.ts';
 
 const IMAGE_OPTIONS = {
-  model: MODELS.image,
   size: 'auto',
   quality: 'medium',
   output_format: 'png',
@@ -34,13 +31,11 @@ export const imagine = {
   deferred: true,
   kind: 'image',
 
-  async execute(data, { env, signal }) {
+  async execute(data, { openai, signal }) {
     const prompt = stringOption(data, 'prompt');
     if (!prompt) throw new CommandError('Describe the image you want.');
-    if (!env.OPENAI_API_KEY) throw new CommandError('Images are not configured yet.');
 
-    const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
-    return respond(prompt, () => client.images.generate({ ...IMAGE_OPTIONS, prompt }, { signal }));
+    return respond(prompt, () => openai.generateImage({ ...IMAGE_OPTIONS, prompt }, { signal }));
   },
 } satisfies SlashCommand;
 
@@ -69,7 +64,7 @@ export const edit = {
   deferred: true,
   kind: 'image',
 
-  async execute(data, { env, signal }) {
+  async execute(data, { openai, signal }) {
     const image = attachmentOption(data, 'image');
     const prompt = stringOption(data, 'prompt');
     if (!image?.content_type || !EDITABLE_TYPES.has(image.content_type)) {
@@ -79,26 +74,22 @@ export const edit = {
       throw new CommandError('That image is too big. Upload one under 10 MB.');
     }
     if (!prompt) throw new CommandError('Describe how to change the image.');
-    if (!env.OPENAI_API_KEY) throw new CommandError('Images are not configured yet.');
 
-    const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
     return respond(prompt, async () => {
       const file = await download(image, signal);
-      return client.images.edit({ ...IMAGE_OPTIONS, image: file, prompt }, { signal });
+      return openai.editImage({ ...IMAGE_OPTIONS, image: file, prompt }, { signal });
     });
   },
 } satisfies SlashCommand;
 
-async function respond(prompt: string, create: () => Promise<ImagesResponse>) {
+async function respond(prompt: string, create: () => Promise<Uint8Array>) {
   try {
-    const base64 = (await create()).data?.[0]?.b64_json;
-    if (!base64) throw new Error('OpenAI returned no image');
-    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const bytes = await create();
     return reply({ content: `> ${prompt.replace(/\s+/g, ' ')}`, allowed_mentions: { parse: [] } }, [
       new File([bytes], 'image.png', { type: 'image/png' }),
     ]);
   } catch (error) {
-    if (error instanceof OpenAI.APIError && error.code === 'moderation_blocked') {
+    if (error instanceof ModerationBlockedError) {
       throw new CommandError("OpenAI's safety filter blocked that. Try a different description.");
     }
     log.error('Image command failed', { error, input: preview(prompt) });

@@ -7,7 +7,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { addressesBot, replyToMessage } from '../src/chat/index.ts';
 import { radio } from '../src/commands/radio.ts';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
+import { createOpenAI, type OpenAIClient } from '../src/openai.ts';
 import { takeUsage } from '../src/usage.ts';
 import { chooseArgs, snowflake } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
@@ -15,7 +16,7 @@ import { sqlStorage } from './fixtures/sql.ts';
 
 const BOT_ID = '100';
 const token = 'bot-token';
-const env = { OPENAI_API_KEY: 'test-key' } as Env;
+const env = {} as CommandEnv;
 const bot = { id: BOT_ID, username: 'wasabibot', global_name: 'WasabiBot' } as APIUser;
 const kyle = { id: '200', username: 'kyle', global_name: 'Kyle' };
 const sam = { id: '300', username: 'sam', global_name: null };
@@ -38,7 +39,8 @@ interface OpenAIRequest {
 const fetchMock = vi.fn<typeof fetch>();
 let sql: SqlStorage;
 let historyResponse: Response;
-let openai: (request: OpenAIRequest) => Response;
+let provider: (request: OpenAIRequest) => Response;
+let openai: OpenAIClient | undefined;
 
 function openaiText(text: string) {
   return Response.json({
@@ -83,7 +85,7 @@ beforeEach(() => {
   sql = sqlStorage();
   spans.length = 0;
   historyResponse = Response.json([]);
-  openai = () => openaiText('Halo!');
+  provider = () => openaiText('Halo!');
   fetchMock.mockImplementation(async (url, init) => {
     const path = String(url);
     if (path.endsWith('/typing')) return new Response(null, { status: 204 });
@@ -91,7 +93,7 @@ beforeEach(() => {
       return new Response(new Uint8Array([137, 80, 78, 71]));
     }
     if (path.includes('/messages?')) return historyResponse;
-    if (path.endsWith('/v1/responses')) return openai(JSON.parse(init!.body as string));
+    if (path.endsWith('/v1/responses')) return provider(JSON.parse(init!.body as string));
     if (path.endsWith('/v1/images/generations')) {
       return Response.json({ created: 0, data: [{ b64_json: btoa('png') }] });
     }
@@ -101,6 +103,7 @@ beforeEach(() => {
     return Response.json({ id: 'reply' });
   });
   vi.stubGlobal('fetch', fetchMock);
+  openai = createOpenAI({ OPENAI_API_KEY: 'test-key' });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -131,7 +134,7 @@ describe('replyToMessage', () => {
       { author: kyle, content: '', mentions: [] },
     ]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     const history = new URL(String(calls('/messages?')[0]![0]));
     expect(history.pathname).toBe('/api/v10/channels/42/messages');
@@ -166,6 +169,7 @@ describe('replyToMessage', () => {
       token,
       env,
       sql,
+      openai,
     });
 
     const [request] = openaiRequests();
@@ -184,8 +188,9 @@ describe('replyToMessage', () => {
   it('counts each reply toward the daily limit, except ones that fail', async () => {
     const requests = () => sql.exec("SELECT user_id FROM usage WHERE kind = 'text'").toArray();
 
-    await replyToMessage(mention, { bot, token, env, sql });
-    await replyToMessage(mention, { bot, token, env: {} as Env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
+    provider = () => new Response('Unauthorized', { status: 401 });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(requests()).toEqual([{ user_id: kyle.id }]);
   });
@@ -193,7 +198,7 @@ describe('replyToMessage', () => {
   it('refuses to reply over the daily limit without calling OpenAI', async () => {
     for (let i = 0; i < 100; i++) takeUsage(sql, 'text', kyle.id);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests()).toHaveLength(0);
     expect(sentReply().content).toMatch(
@@ -204,7 +209,7 @@ describe('replyToMessage', () => {
   it('still replies from the mention alone when history cannot be read', async () => {
     historyResponse = new Response('Missing Access', { status: 403 });
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests()[0]!.input).toEqual([
       { role: 'user', content: 'Kyle: @WasabiBot what should we play?' },
@@ -213,21 +218,21 @@ describe('replyToMessage', () => {
   });
 
   it('cuts replies down to Discord’s 2,000-character limit', async () => {
-    openai = () => openaiText('a'.repeat(2_500));
+    provider = () => openaiText('a'.repeat(2_500));
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(sentReply().content).toBe(`${'a'.repeat(1_999)}…`);
   });
 
   it('runs every command the model calls and notes them under the reply', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.9);
-    openai = (request) =>
+    provider = (request) =>
       request.input.some((item) => item.type === 'function_call_output')
         ? openaiText('Go with Overwatch, and the conch agrees!')
         : openaiCalls(['choose', chooseArgs], ['conch', { question: 'Is Overwatch good?' }]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     const requests = openaiRequests();
     expect(requests).toHaveLength(2);
@@ -266,9 +271,9 @@ describe('replyToMessage', () => {
       }
       return otherwise(url, init);
     });
-    openai = () => openaiCalls(['choose', { ...chooseArgs, reply_with_result: true }]);
+    provider = () => openaiCalls(['choose', { ...chooseArgs, reply_with_result: true }]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests()).toHaveLength(1);
     expect(sentReply().content).toBe(
@@ -278,9 +283,10 @@ describe('replyToMessage', () => {
   });
 
   it('sends an image a command makes as the reply when the model says to', async () => {
-    openai = () => openaiCalls(['imagine', { prompt: 'a frog in a hat', reply_with_result: true }]);
+    provider = () =>
+      openaiCalls(['imagine', { prompt: 'a frog in a hat', reply_with_result: true }]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests()).toHaveLength(1);
     expect(sentReply()).toMatchObject({
@@ -304,12 +310,12 @@ describe('replyToMessage', () => {
     fetchMock.mockImplementation(async (url, init) =>
       String(url).includes('radio-browser.info') ? Response.json([]) : otherwise(url, init),
     );
-    openai = (request) =>
+    provider = (request) =>
       request.input.some((item) => item.type === 'function_call_output')
         ? openaiText('Done')
         : openaiCalls(...round);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests()).toHaveLength(2);
     expect(sentReply().content).toMatch(/^Done/);
@@ -339,11 +345,11 @@ describe('replyToMessage', () => {
       () => openaiCalls(['radio_play', { station: 'rock-1' }]),
       () => openaiText('Cranking up Classic Rock 109!'),
     ];
-    openai = () => rounds.shift()!();
+    provider = () => rounds.shift()!();
 
     await replyToMessage(
       { ...mention, content: `<@${BOT_ID}> find me a good classic rock station` },
-      { bot, token, env, sql },
+      { bot, token, env, sql, openai },
     );
 
     const [, second] = openaiRequests();
@@ -366,12 +372,12 @@ describe('replyToMessage', () => {
   });
 
   it('attaches images that commands make to the reply', async () => {
-    openai = (request) =>
+    provider = (request) =>
       request.input.some((item) => item.type === 'function_call_output')
         ? openaiText('Here you go!')
         : openaiCalls(['imagine', { prompt: 'a frog in a hat' }]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     const [, second] = openaiRequests();
     expect(second!.input.at(-1)).toEqual({
@@ -393,12 +399,12 @@ describe('replyToMessage', () => {
       type: InteractionResponseType.ChannelMessageWithSource,
       data: { content: 'Playing **Classic Rock 109** in <#400>.' },
     });
-    openai = (request) =>
+    provider = (request) =>
       request.input.some((item) => item.type === 'function_call_output')
         ? openaiText('')
         : openaiCalls(['radio_play', { station: 'rock-1' }]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(sentReply().content).toBe(
       'Playing **Classic Rock 109** in <#400>.\n-# used /radio play',
@@ -407,12 +413,12 @@ describe('replyToMessage', () => {
   });
 
   it('still sends images when the model adds no text', async () => {
-    openai = (request) =>
+    provider = (request) =>
       request.input.some((item) => item.type === 'function_call_output')
         ? openaiText('  ')
         : openaiCalls(['imagine', { prompt: 'a frog in a hat' }]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(sentReply()).toMatchObject({
       content: '-# used /imagine',
@@ -421,7 +427,7 @@ describe('replyToMessage', () => {
   });
 
   it('logs what OpenAI returned when there is nothing to send', async () => {
-    openai = () =>
+    provider = () =>
       Response.json({
         object: 'response',
         status: 'incomplete',
@@ -429,7 +435,7 @@ describe('replyToMessage', () => {
         output: [{ type: 'code_interpreter_call', id: 'ci_0', code: 'import PIL', outputs: null }],
       });
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(console.error).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -454,7 +460,7 @@ describe('replyToMessage', () => {
       action: { type: 'search', query: 'overwatch patch notes' },
     };
     const answer = 'A new hero dropped ([blizzard.com](https://blizzard.com/news))';
-    openai = () =>
+    provider = () =>
       Response.json({
         object: 'response',
         output: [
@@ -463,7 +469,7 @@ describe('replyToMessage', () => {
         ],
       });
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests()).toHaveLength(1);
     expect(sentReply().content).toBe(answer);
@@ -476,7 +482,7 @@ describe('replyToMessage', () => {
       status: 'completed',
       action: { type: 'search', query: 'best game right now' },
     };
-    openai = (request) => {
+    provider = (request) => {
       if (request.input.some((item) => item.type === 'function_call_output')) {
         return openaiText('Overwatch it is');
       }
@@ -496,7 +502,7 @@ describe('replyToMessage', () => {
       });
     };
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests()[1]!.input.slice(-3)).toMatchObject([
       search,
@@ -507,12 +513,12 @@ describe('replyToMessage', () => {
   });
 
   it('makes the model answer after 3 rounds of commands', async () => {
-    openai = (request) =>
+    provider = (request) =>
       request.tool_choice === 'none'
         ? openaiText('Out of ideas')
         : openaiCalls(['choose', chooseArgs]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(openaiRequests().map((request) => request.tool_choice)).toEqual([
       'auto',
@@ -524,12 +530,12 @@ describe('replyToMessage', () => {
   });
 
   it('keeps the command note when cutting a long reply down', async () => {
-    openai = (request) =>
+    provider = (request) =>
       request.input.some((item) => item.type === 'function_call_output')
         ? openaiText('a'.repeat(2_500))
         : openaiCalls(['choose', chooseArgs]);
 
-    await replyToMessage(mention, { bot, token, env, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     const { content } = sentReply();
     expect(content).toHaveLength(2_000);
@@ -553,7 +559,7 @@ describe('replyToMessage', () => {
     const downloads = () => calls('https://cdn.discordapp.com/').map(([url]) => String(url));
 
     beforeEach(() => {
-      openai = (request) => {
+      provider = (request) => {
         if (JSON.stringify(request.input).includes('input_image')) {
           return openaiText('Me when the build passes');
         }
@@ -590,7 +596,7 @@ describe('replyToMessage', () => {
         { author: kyle, content: '', mentions: [], attachments: [attachment('old')] },
       ]);
 
-      await replyToMessage(captionThis(extra), { bot, token, env, sql });
+      await replyToMessage(captionThis(extra), { bot, token, env, sql, openai });
 
       expect(downloads()).toEqual([`https://cdn.discordapp.com/attachments/42/${id}/${id}.png`]);
       expect(openaiRequests()[2]!.input.at(-1)).toMatchObject({
@@ -605,7 +611,7 @@ describe('replyToMessage', () => {
     });
 
     it('tells the model when there is no image to caption', async () => {
-      await replyToMessage(captionThis(), { bot, token, env, sql });
+      await replyToMessage(captionThis(), { bot, token, env, sql, openai });
 
       expect(downloads()).toEqual([]);
       expect(openaiRequests()[1]!.input.at(-1)).toMatchObject({
@@ -627,7 +633,14 @@ describe('replyToMessage', () => {
       });
     });
 
-    const reply = replyToMessage(mention, { bot, token, env, sql, signal: deadline.signal });
+    const reply = replyToMessage(mention, {
+      bot,
+      token,
+      env,
+      sql,
+      openai,
+      signal: deadline.signal,
+    });
     await vi.waitFor(() => expect(openaiRequests()).toHaveLength(1));
     deadline.abort();
     await reply;
@@ -637,13 +650,10 @@ describe('replyToMessage', () => {
     );
   });
 
-  it.each([
-    ['OpenAI rejects the request', env, () => new Response('Unauthorized', { status: 401 })],
-    ['no API key is set', {} as Env, () => openaiText('Halo!')],
-  ])('apologizes when %s', async (_, chatEnv, response) => {
-    openai = response;
+  it('apologizes when OpenAI rejects the request', async () => {
+    provider = () => new Response('Unauthorized', { status: 401 });
 
-    await replyToMessage(mention, { bot, token, env: chatEnv, sql });
+    await replyToMessage(mention, { bot, token, env, sql, openai });
 
     expect(sentReply().content).toBe(
       "Sorry, I couldn't come up with a reply. Try again in a moment.",
@@ -652,10 +662,18 @@ describe('replyToMessage', () => {
     expect(spans[0]!.attributes['outcome']).toBe('error');
   });
 
+  it("says it isn't set up when there is no API key", async () => {
+    await replyToMessage(mention, { bot, token, env, sql, openai: undefined });
+
+    expect(sentReply().content).toBe("That isn't set up yet.");
+    expect(calls('/messages?')).toEqual([]);
+    expect(spans[0]!.attributes['outcome']).toBe('not_set_up');
+  });
+
   it('traces the reply, including how old the message was when it arrived', async () => {
     await replyToMessage(
       { ...mention, id: snowflake(Date.now() - 2_000) },
-      { bot, token, env, sql },
+      { bot, token, env, sql, openai },
     );
 
     expect(spans.map((span) => span.name)).toEqual(['chat', 'openai.response']);

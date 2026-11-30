@@ -9,7 +9,8 @@ import {
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
   type RESTPostAPIContextMenuApplicationCommandsJSONBody,
 } from 'discord-api-types/v10';
-import type { Env } from '../env.ts';
+import type { CommandEnv } from '../env.ts';
+import type { OpenAIClient } from '../openai.ts';
 import type { UsageKind } from '../usage.ts';
 
 export class CommandError extends Error {}
@@ -22,29 +23,48 @@ export function reply(data: APIInteractionResponseCallbackData, files?: File[]):
 }
 
 export interface CommandContext {
-  env: Env;
+  env: CommandEnv;
   signal: AbortSignal;
   userId?: string | undefined;
   guildId?: string | undefined;
   // Acknowledges the interaction partway through a command. Chat Replies have nothing to acknowledge.
   acknowledge?(): Promise<void>;
+  // Only Commands that declare a Kind can call the model provider.
+  openai?: never;
 }
 
-export interface SlashCommand {
+export interface ModelCommandContext extends Omit<CommandContext, 'openai'> {
+  openai: OpenAIClient;
+}
+
+interface SlashCommandBase {
   definition: RESTPostAPIChatInputApplicationCommandsJSONBody;
   deferred?: boolean;
-  kind?: UsageKind;
   textOnlyInChat?: boolean;
   autocomplete?(
     data: APIApplicationCommandAutocompleteInteraction['data'],
-    env: Env,
+    env: CommandEnv,
     signal: AbortSignal,
   ): Promise<APIApplicationCommandOptionChoice[]>;
+}
+
+interface PlainSlashCommand extends SlashCommandBase {
+  kind?: undefined;
   execute(
     data: APIChatInputApplicationCommandInteractionData,
     context: CommandContext,
   ): CommandResponse | Promise<CommandResponse>;
 }
+
+interface ModelSlashCommand extends SlashCommandBase {
+  kind: UsageKind;
+  execute(
+    data: APIChatInputApplicationCommandInteractionData,
+    context: ModelCommandContext,
+  ): CommandResponse | Promise<CommandResponse>;
+}
+
+export type SlashCommand = PlainSlashCommand | ModelSlashCommand;
 
 export interface MessageCommand {
   definition: RESTPostAPIContextMenuApplicationCommandsJSONBody;

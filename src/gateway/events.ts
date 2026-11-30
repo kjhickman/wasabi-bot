@@ -16,9 +16,9 @@ export function asksBot(packet: GatewayDispatchPayload, bot: APIUser) {
 }
 
 export async function handleEvent(packet: GatewayDispatchPayload, context: ChatOptions) {
-  const { bot, env, sql } = context;
+  const { bot, env, sql, openai } = context;
   if (packet.t === GatewayDispatchEvents.InteractionCreate) {
-    return handleInteraction(packet.d, env, sql);
+    return handleInteraction(packet.d, env, sql, openai);
   }
   if (
     packet.t === GatewayDispatchEvents.MessageCreate &&

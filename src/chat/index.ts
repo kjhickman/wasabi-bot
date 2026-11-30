@@ -7,8 +7,6 @@ import {
   type GatewayMessageCreateDispatchData,
   type RESTPostAPIChannelMessageJSONBody,
 } from 'discord-api-types/v10';
-import OpenAI from 'openai';
-import type { ResponseInputItem, Tool } from 'openai/resources/responses/responses';
 import { systemPrompt } from './prompt.ts';
 import { chatTools, commandLabel, runTool, type ToolContext } from './tools.ts';
 import {
@@ -18,15 +16,16 @@ import {
   snowflakeTime,
   withFiles,
 } from '../discord.ts';
-import type { Env } from '../env.ts';
+import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
-import { createResponse, MODELS } from '../openai.ts';
+import { NOT_SET_UP, type OpenAIClient, type ResponseInputItem, type Tool } from '../openai.ts';
 import { takeUsage } from '../usage.ts';
 
 const HISTORY_LIMIT = 50;
 const MAX_TOOL_ROUNDS = 3;
 const COMMAND_TIMEOUT_MS = 120_000;
 const REPLY_TIMEOUT_MS = 180_000;
+const RESPONSE_TIMEOUT_MS = 30_000;
 const TYPING_INTERVAL_MS = 8_000;
 const FAILURE_REPLY = "Sorry, I couldn't come up with a reply. Try again in a moment.";
 const TOOLS: Tool[] = [
@@ -40,8 +39,9 @@ type Message = Pick<APIMessage, 'author' | 'content' | 'mentions'>;
 export interface ChatOptions {
   bot: APIUser;
   token: string;
-  env: Env;
+  env: CommandEnv;
   sql: SqlStorage;
+  openai: OpenAIClient | undefined;
   signal?: AbortSignal;
 }
 
@@ -62,7 +62,7 @@ export function replyToMessage(message: GatewayMessageCreateDispatchData, option
 
 async function reply(
   message: GatewayMessageCreateDispatchData,
-  { bot, token, env, sql, signal = AbortSignal.timeout(REPLY_TIMEOUT_MS) }: ChatOptions,
+  { bot, token, env, sql, openai, signal = AbortSignal.timeout(REPLY_TIMEOUT_MS) }: ChatOptions,
   span: Span,
 ) {
   const dm = !message.guild_id;
@@ -96,6 +96,11 @@ async function reply(
     return sent.ok;
   };
 
+  if (!openai) {
+    span.setAttribute('outcome', 'not_set_up');
+    await send(NOT_SET_UP);
+    return;
+  }
   const userId = message.author.id;
   const use = takeUsage(sql, 'text', userId);
   if (!use.ok) {
@@ -124,6 +129,7 @@ async function reply(
       typing,
       env,
       sql,
+      openai,
       userId,
       guildId: message.guild_id,
       image,
@@ -141,10 +147,8 @@ async function reply(
 }
 
 async function generate(messages: Message[], conversation: Conversation) {
-  const { bot, dm, typing, env, signal } = conversation;
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not set');
+  const { bot, dm, typing, openai, signal } = conversation;
   const instructions = systemPrompt(displayName(bot), dm);
-  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 30_000 });
   const input = messages.flatMap((message): ResponseInputItem[] => {
     const text = readable(message);
     if (!text) return [];
@@ -159,10 +163,8 @@ async function generate(messages: Message[], conversation: Conversation) {
   let lastResult: string | undefined;
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-    const response = await createResponse(
-      client,
+    const response = await openai.respond(
       {
-        model: MODELS.text,
         instructions,
         input,
         tools: TOOLS,
@@ -170,7 +172,7 @@ async function generate(messages: Message[], conversation: Conversation) {
         reasoning: { effort: 'none' },
         max_output_tokens: 500,
       },
-      signal,
+      { signal, timeoutMs: RESPONSE_TIMEOUT_MS },
     );
     const calls = response.output.filter((item) => item.type === 'function_call');
     if (!calls.length) {

@@ -9,12 +9,14 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CommandError } from '../src/commands/command.ts';
 import { edit, imagine } from '../src/commands/image.ts';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
+import { ModerationBlockedError } from '../src/openai.ts';
+import { fakeOpenAI } from './fixtures/openai.ts';
 
 const fetchMock = vi.fn<typeof fetch>();
 const url = 'https://cdn.discordapp.com/ephemeral-attachments/1/700/cat.png';
 const png = [137, 80, 78, 71];
-const env = { OPENAI_API_KEY: 'test-key' } as Env;
+const env = {} as CommandEnv;
 const attachment = { id: '700', filename: 'cat.png', content_type: 'image/png', size: 4, url };
 const imageOption: APIApplicationCommandInteractionDataOption = {
   type: ApplicationCommandOptionType.Attachment,
@@ -24,7 +26,8 @@ const imageOption: APIApplicationCommandInteractionDataOption = {
 const failure = new CommandError("I couldn't make that image. Try again.");
 
 let download: () => Response;
-let openai: () => Response;
+let image: () => Uint8Array | Promise<Uint8Array>;
+let openai: ReturnType<typeof fakeOpenAI>;
 
 function prompt(value: string): APIApplicationCommandInteractionDataOption {
   return { type: ApplicationCommandOptionType.String, name: 'prompt', value };
@@ -44,33 +47,33 @@ function data(
   } as APIChatInputApplicationCommandInteractionData;
 }
 
-function runImagine(options = [prompt('a frog in a hat')], commandEnv = env) {
+function runImagine(options = [prompt('a frog in a hat')]) {
   return imagine.execute(data('imagine', options), {
-    env: commandEnv,
+    env,
     signal: new AbortController().signal,
+    openai,
   });
 }
 
 function runEdit(
   options = [imageOption, prompt('give it a party hat')],
   attachments: Record<string, Partial<APIAttachment>> = { '700': attachment },
-  commandEnv = env,
 ) {
   return edit.execute(data('edit', options, attachments), {
-    env: commandEnv,
+    env,
     signal: new AbortController().signal,
+    openai,
   });
-}
-
-function openaiCalls() {
-  return fetchMock.mock.calls.filter(([input]) => String(input).startsWith('https://api.openai'));
 }
 
 beforeEach(() => {
   download = () => new Response(new Uint8Array(png), { headers: { 'Content-Type': 'image/png' } });
-  openai = () => Response.json({ created: 0, data: [{ b64_json: btoa('new image') }] });
+  image = () => new TextEncoder().encode('new image');
+  openai = fakeOpenAI({ generateImage: () => image(), editImage: () => image() });
   fetchMock.mockReset();
-  fetchMock.mockImplementation(async (input) => (String(input) === url ? download() : openai()));
+  fetchMock.mockImplementation(async (input) =>
+    String(input) === url ? download() : new Response(null, { status: 404 }),
+  );
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -97,10 +100,17 @@ describe('/imagine', () => {
     const response = await runImagine([prompt('  a frog\n in a hat  ')]);
 
     await expectImage(response, '> a frog in a hat');
-    expect(JSON.parse(openaiCalls()[0]![1]!.body as string)).toMatchObject({
-      output_format: 'png',
-      prompt: 'a frog\n in a hat',
-    });
+    expect(openai.calls).toEqual([
+      {
+        operation: 'generateImage',
+        body: {
+          size: 'auto',
+          quality: 'medium',
+          output_format: 'png',
+          prompt: 'a frog\n in a hat',
+        },
+      },
+    ]);
   });
 
   it.each([
@@ -110,37 +120,24 @@ describe('/imagine', () => {
     await expect(runImagine(options)).rejects.toEqual(
       new CommandError('Describe the image you want.'),
     );
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('handles a missing API key', async () => {
-    await expect(runImagine(undefined, {} as Env)).rejects.toEqual(
-      new CommandError('Images are not configured yet.'),
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(openai.calls).toEqual([]);
   });
 
   it('explains when the safety filter blocks the prompt', async () => {
-    openai = () =>
-      Response.json(
-        {
-          error: { message: 'Blocked', type: 'invalid_request_error', code: 'moderation_blocked' },
-        },
-        { status: 400 },
-      );
+    image = () => Promise.reject(new ModerationBlockedError('Blocked'));
 
     await expect(runImagine()).rejects.toEqual(
       new CommandError("OpenAI's safety filter blocked that. Try a different description."),
     );
   });
 
-  it.each([
-    ['OpenAI rejects the request', () => new Response('Unauthorized', { status: 401 })],
-    ['OpenAI returns no image', () => Response.json({ created: 0, data: [] })],
-  ])('apologizes when %s', async (_, response) => {
-    openai = response;
+  it('apologizes when the image request fails', async () => {
+    image = () => Promise.reject(new Error('OpenAI returned no image'));
 
     await expect(runImagine()).rejects.toEqual(failure);
+    expect(console.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Image command failed', input: 'a frog in a hat' }),
+    );
   });
 });
 
@@ -149,12 +146,21 @@ describe('/edit', () => {
     const response = await runEdit();
 
     await expectImage(response, '> give it a party hat');
-    const [input, init] = openaiCalls()[0]!;
-    const form = await new Request(input, init).formData();
-    expect(form.get('prompt')).toBe('give it a party hat');
-    const image = form.get('image') as File;
-    expect(image.name).toBe('cat.png');
-    expect([...new Uint8Array(await image.arrayBuffer())]).toEqual(png);
+    expect(openai.calls).toEqual([
+      {
+        operation: 'editImage',
+        body: {
+          size: 'auto',
+          quality: 'medium',
+          output_format: 'png',
+          image: expect.any(File),
+          prompt: 'give it a party hat',
+        },
+      },
+    ]);
+    const sent = openai.calls[0]!.body as { image: File };
+    expect(sent.image.name).toBe('cat.png');
+    expect([...new Uint8Array(await sent.image.arrayBuffer())]).toEqual(png);
   });
 
   it.each([
@@ -192,17 +198,18 @@ describe('/edit', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('handles a missing API key', async () => {
-    await expect(runEdit(undefined, undefined, {} as Env)).rejects.toEqual(
-      new CommandError('Images are not configured yet.'),
+  it('explains when the safety filter blocks the change', async () => {
+    image = () => Promise.reject(new ModerationBlockedError('Blocked'));
+
+    await expect(runEdit()).rejects.toEqual(
+      new CommandError("OpenAI's safety filter blocked that. Try a different description."),
     );
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('apologizes without calling OpenAI when the download fails', async () => {
     download = () => new Response('Not found', { status: 404 });
 
     await expect(runEdit()).rejects.toEqual(failure);
-    expect(openaiCalls()).toHaveLength(0);
+    expect(openai.calls).toEqual([]);
   });
 });

@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CommandError } from '../src/commands/command.ts';
 import { radio } from '../src/commands/radio.ts';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
 import { findStation, searchStations, stationChoices } from '../src/radio/stations.ts';
 import { snowflake } from './fixtures/builders.ts';
@@ -34,7 +34,7 @@ const stop = vi.fn();
 const env = {
   DISCORD_BOT_TOKEN: 'bot-token',
   RADIO_PLAYER: { getByName: vi.fn(() => ({ play, stop })) },
-} as unknown as Env;
+} as unknown as CommandEnv;
 let stations: object[];
 let tagged: object[];
 let streamName: string;
@@ -350,6 +350,7 @@ describe('/radio in Discord', () => {
       interaction(InteractionType.ApplicationCommand, playCommand(station)),
       env,
       sqlStorage(),
+      undefined,
     );
   }
 
@@ -394,6 +395,7 @@ describe('/radio in Discord', () => {
       interaction(InteractionType.ApplicationCommand, command('stop')),
       env,
       sqlStorage(),
+      undefined,
     );
 
     expect(stop).toHaveBeenCalledOnce();
@@ -426,7 +428,7 @@ describe('/radio autocomplete', () => {
   }
 
   it('suggests stations matching what the user has typed', async () => {
-    await handleInteraction(typing(' jazz '), env, sqlStorage());
+    await handleInteraction(typing(' jazz '), env, sqlStorage(), undefined);
 
     expect(requested('/json/stations/search')[0]!.searchParams.get('name')).toBe('jazz');
     expect(callbacks()).toEqual([
@@ -442,7 +444,7 @@ describe('/radio autocomplete', () => {
   it('suggests nothing when Radio Browser fails', async () => {
     fetchMock.mockImplementationOnce(async () => new Response('Down', { status: 502 }));
 
-    await handleInteraction(typing('jazz'), env, sqlStorage());
+    await handleInteraction(typing('jazz'), env, sqlStorage(), undefined);
 
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.ApplicationCommandAutocompleteResult, data: { choices: [] } },

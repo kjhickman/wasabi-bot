@@ -2,11 +2,11 @@ import { ApplicationCommandType } from 'discord-api-types/v10';
 import { describe, expect, it } from 'vite-plus/test';
 import { CommandError } from '../src/commands/command.ts';
 import { commands, getCommand, messageCommands, runCommand } from '../src/commands/index.ts';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
 
-const env = {} as Env;
+const env = {} as CommandEnv;
 const signal = new AbortController().signal;
-const context = { env, signal, guildId: '300', userId: '200' };
+const context = { env, signal, guildId: '300', userId: '200', openai: undefined };
 
 describe('runCommand', () => {
   it('rejects an unknown command', async () => {

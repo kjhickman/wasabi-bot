@@ -10,8 +10,9 @@ import {
 } from 'discord-api-types/v10';
 import { commands, messageCommands } from '../commands/index.ts';
 import { discordFetch } from '../discord.ts';
-import type { Env } from '../env.ts';
+import { commandEnv, type Env } from '../env.ts';
 import { log } from '../log.ts';
+import { createOpenAI } from '../openai.ts';
 import { migrate, prune } from '../storage.ts';
 import {
   FATAL_CLOSE_CODES,
@@ -218,7 +219,13 @@ export class DiscordGateway extends DurableObject<Env> {
 
   private eventContext(bot: APIUser) {
     const token = this.env.DISCORD_BOT_TOKEN ?? '';
-    return { bot, token, env: this.env, sql: this.ctx.storage.sql };
+    return {
+      bot,
+      token,
+      env: commandEnv(this.env),
+      sql: this.ctx.storage.sql,
+      openai: createOpenAI(this.env),
+    };
   }
 
   private async armAlarm() {

@@ -6,9 +6,9 @@ import {
   type APIAttachment,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from 'discord-api-types/v10';
-import type { FunctionTool } from 'openai/resources/responses/responses';
-import type { Env } from '../env.ts';
+import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
+import type { FunctionTool, OpenAIClient } from '../openai.ts';
 import { takeUsage, type Usage } from '../usage.ts';
 import { CommandError } from '../commands/command.ts';
 import { commands, runCommand } from '../commands/index.ts';
@@ -136,8 +136,9 @@ export async function runTool(
 }
 
 export interface ToolContext {
-  env: Env;
+  env: CommandEnv;
   sql: SqlStorage;
+  openai: OpenAIClient;
   userId: string;
   guildId?: string | undefined;
   image?: APIAttachment | undefined;
@@ -147,7 +148,7 @@ export interface ToolContext {
 export async function runCommandTool(
   name: string,
   json: string,
-  { env, sql, userId, guildId, image, signal }: ToolContext,
+  { env, sql, openai, userId, guildId, image, signal }: ToolContext,
 ): Promise<ToolResult> {
   const failure = (message: string) => ({ output: `Error: ${message}`, files: [] });
   const entry = offered.find((entry) => entry.name === name);
@@ -198,7 +199,7 @@ export async function runCommandTool(
           : options,
         ...(image && { resolved: { attachments: { [image.id]: image } } }),
       },
-      { env, signal, guildId, userId },
+      { env, signal, guildId, userId, openai },
     );
     const files = command.textOnlyInChat ? [] : (response.files ?? []);
     const note = files.length ? '\nThe image is attached to your reply.' : '';

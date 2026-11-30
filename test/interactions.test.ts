@@ -3,16 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { caption as captionCommand } from '../src/commands/caption.ts';
 import { reply } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
+import { createOpenAI, type OpenAIClient } from '../src/openai.ts';
 import { takeUsage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
-const env = { OPENAI_API_KEY: 'test-key' } as Env;
+const env = {} as CommandEnv;
 const fetchMock = vi.fn<typeof fetch>();
 let sql: SqlStorage;
+let openai: OpenAIClient | undefined;
 let nextId = 0;
 
 function interaction(user: object, data: object) {
@@ -59,6 +61,7 @@ beforeEach(() => {
       : new Response(null, { status: 204 }),
   );
   vi.stubGlobal('fetch', fetchMock);
+  openai = createOpenAI({ OPENAI_API_KEY: 'test-key' });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -72,7 +75,7 @@ describe('daily limits for slash commands', () => {
     ['in a server', { member: { user: { id: '200' } } }],
     ['in a DM', { user: { id: '200' } }],
   ])('counts a command that calls OpenAI %s', async (_, user) => {
-    await handleInteraction(conch(user), env, sql);
+    await handleInteraction(conch(user), env, sql, openai);
 
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.ChannelMessageWithSource, data: { content: 'Yes' } },
@@ -81,7 +84,12 @@ describe('daily limits for slash commands', () => {
   });
 
   it('does not count a command that fails', async () => {
-    await handleInteraction(conch({ user: { id: '200' } }), {} as Env, sql);
+    const blank = interaction(
+      { user: { id: '200' } },
+      { name: 'conch', options: [{ type: 3, name: 'question', value: ' ' }] },
+    );
+
+    await handleInteraction(blank, env, sql, openai);
 
     expect(callbacks()[0].data.flags).toBe(MessageFlags.Ephemeral);
     expect(requests()).toEqual([]);
@@ -94,7 +102,7 @@ describe('daily limits for slash commands', () => {
   it('logs and does not count a command that crashes', async () => {
     vi.spyOn(conchCommand, 'execute').mockRejectedValue(new Error('boom'));
 
-    await handleInteraction(conch({ user: { id: '200' } }), env, sql);
+    await handleInteraction(conch({ user: { id: '200' } }), env, sql, openai);
 
     expect(console.error).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -110,7 +118,12 @@ describe('daily limits for slash commands', () => {
   });
 
   it('edits a deferred command’s error into its reply without counting it', async () => {
-    await handleInteraction(interaction({ user: { id: '200' } }, { name: 'caption' }), env, sql);
+    await handleInteraction(
+      interaction({ user: { id: '200' } }, { name: 'caption' }),
+      env,
+      sql,
+      openai,
+    );
 
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.DeferredChannelMessageWithSource },
@@ -134,6 +147,7 @@ describe('daily limits for slash commands', () => {
       interaction({ user: { id: '200' } }, { name: 'caption' }),
       env,
       sql,
+      openai,
     );
     await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(edits()).toEqual([]);
@@ -155,7 +169,12 @@ describe('daily limits for slash commands', () => {
           ),
       );
 
-    await handleInteraction(interaction({ user: { id: '200' } }, { name: 'caption' }), env, sql);
+    await handleInteraction(
+      interaction({ user: { id: '200' } }, { name: 'caption' }),
+      env,
+      sql,
+      openai,
+    );
 
     expect(execute).toHaveBeenCalledOnce();
     expect(edits()).toEqual([]);
@@ -166,7 +185,7 @@ describe('daily limits for slash commands', () => {
   it('refuses privately over the limit without running the command', async () => {
     for (let i = 0; i < 100; i++) takeUsage(sql, 'text', '200');
 
-    await handleInteraction(conch({ user: { id: '200' } }), env, sql);
+    await handleInteraction(conch({ user: { id: '200' } }), env, sql, openai);
 
     expect(callbacks()).toEqual([
       {
@@ -181,9 +200,47 @@ describe('daily limits for slash commands', () => {
   });
 });
 
+describe('without an API key', () => {
+  it.each([
+    ['conch', [{ type: 3, name: 'question', value: 'Is the sky blue?' }]],
+    ['caption', [{ type: 11, name: 'image', value: '700' }]],
+    ['imagine', [{ type: 3, name: 'prompt', value: 'a frog' }]],
+    [
+      'edit',
+      [
+        { type: 11, name: 'image', value: '700' },
+        { type: 3, name: 'prompt', value: 'a hat' },
+      ],
+    ],
+  ])('answers /%s with "That isn\'t set up yet."', async (name, options) => {
+    const image = {
+      id: '700',
+      filename: 'cat.png',
+      content_type: 'image/png',
+      size: 4,
+      url: 'https://cdn.discordapp.com/cat.png',
+    };
+    const command = interaction(
+      { user: { id: '200' } },
+      { name, options, resolved: { attachments: { '700': image } } },
+    );
+
+    await handleInteraction(command, env, sql, undefined);
+
+    const answers = [...callbacks().flatMap(({ data }) => data ?? []), ...edits()];
+    expect(answers).toEqual([expect.objectContaining({ content: "That isn't set up yet." })]);
+    expect(requests()).toEqual([]);
+  });
+});
+
 describe('tracing', () => {
-  it('spans the interaction and, inside it, the command', async () => {
-    await handleInteraction(conch({ guild_id: '300', member: { user: { id: '200' } } }), env, sql);
+  it('spans the interaction and, inside it, the command and its model provider call', async () => {
+    await handleInteraction(
+      conch({ guild_id: '300', member: { user: { id: '200' } } }),
+      env,
+      sql,
+      openai,
+    );
 
     expect(spans).toEqual([
       {
@@ -199,6 +256,7 @@ describe('tracing', () => {
         },
       },
       { name: '/conch', attributes: { outcome: 'ok' } },
+      { name: 'openai.decision', attributes: { model: 'gpt-6-luna', status: 'completed' } },
     ]);
   });
 
@@ -206,7 +264,7 @@ describe('tracing', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const late = { ...conch({ user: { id: '200' } }), id: snowflake(Date.now() - 3_500) };
 
-    await handleInteraction(late, env, sql);
+    await handleInteraction(late, env, sql, openai);
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(console.warn).toHaveBeenCalledWith(

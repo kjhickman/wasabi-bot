@@ -12,16 +12,12 @@ import {
   type APIInteractionResponse,
   type APIMessageApplicationCommandInteractionData,
 } from 'discord-api-types/v10';
-import {
-  CommandError,
-  reply,
-  type CommandContext,
-  type CommandResponse,
-} from '../commands/command.ts';
-import { commandName, getCommand, runCommand } from '../commands/index.ts';
+import { CommandError, reply, type CommandResponse } from '../commands/command.ts';
+import { commandName, getCommand, runCommand, type RunContext } from '../commands/index.ts';
 import { discordFetch, responseDetails, snowflakeTime, withFiles } from '../discord.ts';
-import type { Env } from '../env.ts';
+import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
+import type { OpenAIClient } from '../openai.ts';
 import { claim } from '../storage.ts';
 import { takeUsage } from '../usage.ts';
 
@@ -32,7 +28,12 @@ const DEFERRED_BUDGET_MS = 120_000;
 
 type Outcome = 'ok' | 'command_error' | 'error';
 
-export async function handleInteraction(interaction: APIInteraction, env: Env, sql: SqlStorage) {
+export async function handleInteraction(
+  interaction: APIInteraction,
+  env: CommandEnv,
+  sql: SqlStorage,
+  openai: OpenAIClient | undefined,
+) {
   if (
     interaction.type !== InteractionType.ApplicationCommand &&
     interaction.type !== InteractionType.ApplicationCommandAutocomplete
@@ -42,14 +43,17 @@ export async function handleInteraction(interaction: APIInteraction, env: Env, s
   const name = commandName(interaction.data);
   const kind =
     interaction.type === InteractionType.ApplicationCommand ? 'interaction' : 'autocomplete';
-  return tracing.enterSpan(`${kind} ${name}`, (span) => answer(interaction, name, env, sql, span));
+  return tracing.enterSpan(`${kind} ${name}`, (span) =>
+    answer(interaction, name, env, sql, openai, span),
+  );
 }
 
 async function answer(
   interaction: APIApplicationCommandInteraction | APIApplicationCommandAutocompleteInteraction,
   name: string,
-  env: Env,
+  env: CommandEnv,
   sql: SqlStorage,
+  openai: OpenAIClient | undefined,
   span: Span,
 ) {
   const user = interaction.member?.user ?? interaction.user;
@@ -156,8 +160,9 @@ async function answer(
     const budget = command?.deferred
       ? DEFERRED_BUDGET_MS
       : deadline - Date.now() - CALLBACK_BUDGET_MS;
-    const context: CommandContext = {
+    const context: RunContext = {
       env,
+      openai,
       signal: AbortSignal.any([
         refused.signal,
         budget > 0 ? AbortSignal.timeout(budget) : AbortSignal.abort(),
@@ -193,7 +198,7 @@ async function answer(
 
 async function suggest(
   interaction: APIApplicationCommandAutocompleteInteraction,
-  env: Env,
+  env: CommandEnv,
   deadline: number,
 ) {
   const { name } = interaction.data;
@@ -210,7 +215,7 @@ async function suggest(
 
 async function run(
   data: APIChatInputApplicationCommandInteractionData | APIMessageApplicationCommandInteractionData,
-  context: CommandContext,
+  context: RunContext,
 ): Promise<{ response: CommandResponse; failed: boolean }> {
   try {
     return { response: await runCommand(data, context), failed: false };

@@ -9,7 +9,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { caption } from '../src/commands/caption.ts';
 import { CommandError } from '../src/commands/command.ts';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
+import type { ModelResponse } from '../src/openai.ts';
+import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
 
 const fetchMock = vi.fn<typeof fetch>();
 const url = 'https://cdn.discordapp.com/ephemeral-attachments/1/700/cat.png';
@@ -23,23 +25,12 @@ const attachment = { id: '700', filename: 'cat.png', content_type: 'image/png', 
 const failure = new CommandError("I couldn't think of a caption. Try again.");
 
 let download: () => Response;
-let openai: (init: RequestInit) => Response | Promise<Response>;
-
-function textResponse(text: string) {
-  return Response.json({
-    object: 'response',
-    output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }],
-  });
-}
-
-function openaiCalls() {
-  return fetchMock.mock.calls.filter(([input]) => String(input).startsWith('https://api.openai'));
-}
+let respond: () => ModelResponse | Promise<ModelResponse>;
+let openai: ReturnType<typeof fakeOpenAI>;
 
 function run(
   options: APIApplicationCommandInteractionDataOption[] | null = [imageOption],
   attachments: Record<string, Partial<APIAttachment>> | null = { '700': attachment },
-  env = { OPENAI_API_KEY: 'test-key' } as Env,
   signal = new AbortController().signal,
 ) {
   const data = {
@@ -49,15 +40,16 @@ function run(
     ...(options && { options }),
     ...(attachments && { resolved: { attachments } }),
   } as APIChatInputApplicationCommandInteractionData;
-  return caption.execute(data, { env, signal });
+  return caption.execute(data, { env: {} as CommandEnv, signal, openai });
 }
 
 beforeEach(() => {
   download = () => new Response(new Uint8Array(png), { headers: { 'Content-Type': 'image/png' } });
-  openai = () => textResponse('Hey!');
+  respond = () => textResponse('Hey!');
+  openai = fakeOpenAI({ respond: () => respond() });
   fetchMock.mockReset();
-  fetchMock.mockImplementation(async (input, init) =>
-    String(input) === url ? download() : openai(init!),
+  fetchMock.mockImplementation(async (input) =>
+    String(input) === url ? download() : new Response(null, { status: 404 }),
   );
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -70,7 +62,7 @@ afterEach(() => {
 
 describe('/caption', () => {
   it('captions the image by URL and re-posts a downloaded copy without pinging anyone', async () => {
-    openai = () => textResponse('  When the code works on the first try  ');
+    respond = () => textResponse('  When the code works on the first try  ');
 
     const response = await run();
 
@@ -86,13 +78,23 @@ describe('/caption', () => {
     expect(file.name).toBe('cat.png');
     expect(file.type).toBe('image/png');
     expect([...new Uint8Array(await file.arrayBuffer())]).toEqual(png);
-    expect(JSON.parse(openaiCalls()[0]![1]!.body as string)).toMatchObject({
-      input: [{ role: 'user', content: [{ type: 'input_image', image_url: url }] }],
-    });
+    expect(openai.calls).toEqual([
+      {
+        operation: 'respond',
+        body: expect.objectContaining({
+          input: [
+            {
+              role: 'user',
+              content: [{ type: 'input_image', image_url: url, detail: 'auto' }],
+            },
+          ],
+        }),
+      },
+    ]);
   });
 
   it('keeps a long caption within Discord’s message limit', async () => {
-    openai = () => textResponse('a'.repeat(2_500));
+    respond = () => textResponse('a'.repeat(2_500));
 
     const response = await run();
 
@@ -132,6 +134,7 @@ describe('/caption', () => {
       new CommandError('Upload a PNG, JPEG, WebP, or GIF image to caption.'),
     );
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(openai.calls).toEqual([]);
   });
 
   it('rejects an image too big to re-post without downloading it', async () => {
@@ -141,23 +144,12 @@ describe('/caption', () => {
       new CommandError('That image is too big. Upload one under 10 MB.'),
     );
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it.each([{}, { OPENAI_API_KEY: '' }])('handles a missing API key: %j', async (env) => {
-    await expect(run(undefined, undefined, env as Env)).rejects.toEqual(
-      new CommandError('Captions are not configured yet.'),
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(openai.calls).toEqual([]);
   });
 
   it('stops waiting for OpenAI when the image download fails', async () => {
     download = () => new Response('Not found', { status: 404 });
-    openai = (init) =>
-      new Promise((_resolve, reject) => {
-        const signal = init.signal!;
-        if (signal.aborted) return reject(signal.reason);
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      });
+    respond = () => new Promise(() => {});
 
     await expect(run()).rejects.toEqual(failure);
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
@@ -168,8 +160,8 @@ describe('/caption', () => {
     );
   });
 
-  it('handles an OpenAI error', async () => {
-    openai = () => new Response('Unauthorized', { status: 401 });
+  it('handles a model provider error', async () => {
+    respond = () => Promise.reject(new Error('Unauthorized'));
 
     await expect(run()).rejects.toEqual(failure);
     expect(console.error).toHaveBeenCalledWith(
@@ -178,24 +170,20 @@ describe('/caption', () => {
   });
 
   it('handles an empty caption', async () => {
-    openai = () => textResponse('   ');
+    respond = () => textResponse('   ');
 
     await expect(run()).rejects.toEqual(failure);
   });
 
   it('gives up when the caller deadline passes', async () => {
     const deadline = new AbortController();
-    openai = (init) =>
-      new Promise((_resolve, reject) => {
-        const signal = init.signal!;
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      });
+    respond = () => new Promise(() => {});
 
-    const reply = run(undefined, undefined, undefined, deadline.signal);
-    await vi.waitFor(() => expect(openaiCalls()).toHaveLength(1));
+    const reply = run(undefined, undefined, deadline.signal);
+    await vi.waitFor(() => expect(openai.calls).toHaveLength(1));
     deadline.abort();
 
     await expect(reply).rejects.toEqual(failure);
-    expect(openaiCalls()).toHaveLength(1);
+    expect(openai.calls).toHaveLength(1);
   });
 });

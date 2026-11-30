@@ -1,8 +1,7 @@
 import { ApplicationCommandOptionType, ApplicationCommandType } from 'discord-api-types/v10';
-import OpenAI from 'openai';
 import { stringOption } from '../discord.ts';
 import { log, preview } from '../log.ts';
-import { MODELS } from '../openai.ts';
+import type { OpenAIClient } from '../openai.ts';
 import { CommandError, reply, type SlashCommand } from './command.ts';
 
 const UNSURE_ANSWERS = ['Yes', 'No', "I don't think so", 'Maybe', 'Try asking again'];
@@ -24,18 +23,15 @@ export const conch = {
   },
   kind: 'text',
 
-  async execute(data, { env, signal }) {
+  async execute(data, { openai, signal }) {
     const question = stringOption(data, 'question');
     if (!question) {
       throw new CommandError('Ask the conch a yes/no question.');
     }
-    if (!env.OPENAI_API_KEY) {
-      throw new CommandError('The conch is not configured yet.');
-    }
 
     let choice: string | boolean | undefined;
     try {
-      choice = await decide(question, env.OPENAI_API_KEY, signal);
+      choice = await decide(openai, question, signal);
     } catch (error) {
       log.error('Conch command failed', { error, input: preview(question) });
     }
@@ -50,11 +46,9 @@ export const conch = {
   },
 } satisfies SlashCommand;
 
-async function decide(question: string, apiKey: string, signal: AbortSignal) {
-  const client = new OpenAI({ apiKey, maxRetries: 0 });
-  const decision = await client.decisions.create(
+async function decide(openai: OpenAIClient, question: string, signal: AbortSignal) {
+  const decision = await openai.decide(
     {
-      model: MODELS.decision,
       input: question,
       questions: [
         {
@@ -70,7 +64,7 @@ async function decide(question: string, apiKey: string, signal: AbortSignal) {
         },
       ],
     },
-    { signal },
+    { signal, retries: 0 },
   );
   const answer = decision.answers[0];
   return answer?.type === 'choice' ? answer.choice : undefined;

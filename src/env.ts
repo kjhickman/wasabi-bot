@@ -10,6 +10,13 @@ export interface Env {
   OPENAI_API_KEY?: string;
 }
 
+// Only the OpenAI module reads the model provider's key, so Commands get the rest.
+export type CommandEnv = Omit<Env, 'OPENAI_API_KEY'>;
+
+export function commandEnv({ OPENAI_API_KEY: _key, ...env }: Env): CommandEnv {
+  return env;
+}
+
 declare global {
   namespace Cloudflare {
     interface GlobalProps {

@@ -16,12 +16,13 @@ import {
   runTool,
   type ToolContext,
 } from '../src/chat/tools.ts';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
+import { createOpenAI } from '../src/openai.ts';
 import { takeUsage } from '../src/usage.ts';
 import { chooseArgs } from './fixtures/builders.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
-const env = {} as Env;
+const env = {} as CommandEnv;
 const signal = new AbortController().signal;
 const replyFlag = { type: 'boolean', description: expect.any(String) };
 let context: ToolContext;
@@ -35,7 +36,8 @@ function definition(extra: object) {
 }
 
 beforeEach(() => {
-  context = { env, sql: sqlStorage(), userId: '200', signal };
+  const openai = createOpenAI({ OPENAI_API_KEY: 'test-key' })!;
+  context = { env, sql: sqlStorage(), openai, userId: '200', signal };
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -343,7 +345,7 @@ describe('runCommandTool', () => {
         options: [{ name: 'image', type: ApplicationCommandOptionType.Attachment, value: '700' }],
         resolved: { attachments: { '700': image } },
       },
-      { env, signal, guildId: undefined, userId: '200' },
+      { env, signal, guildId: undefined, userId: '200', openai: context.openai },
     );
   });
 });

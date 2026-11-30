@@ -1,6 +1,6 @@
 import type { APIUser, GatewayDispatchPayload } from 'discord-api-types/v10';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import type { Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
 import { handleEvent } from '../src/gateway/events.ts';
 import { countListeners } from '../src/gateway/voice-states.ts';
 import { sqlStorage } from './fixtures/sql.ts';
@@ -8,12 +8,12 @@ import { sqlStorage } from './fixtures/sql.ts';
 const BOT = { id: '100', username: 'wasabibot' } as APIUser;
 const voiceEvent = vi.fn();
 const getByName = vi.fn(() => ({ voiceEvent }));
-const env = { RADIO_PLAYER: { getByName } } as unknown as Env;
+const env = { RADIO_PLAYER: { getByName } } as unknown as CommandEnv;
 let sql: SqlStorage;
 
 function dispatch(t: string, d: object) {
   const packet = { op: 0, s: 1, t, d } as GatewayDispatchPayload;
-  return handleEvent(packet, { bot: BOT, token: 'bot-token', env, sql });
+  return handleEvent(packet, { bot: BOT, token: 'bot-token', env, sql, openai: undefined });
 }
 
 function listeners(channelId = '400') {
