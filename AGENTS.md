@@ -18,10 +18,10 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` for setup a
 - `src/*.ts`, the shared modules: `discord.ts` (Discord REST helpers), `openai.ts` (models and OpenAI calls), `usage.ts` (counting Uses against the User and Shared Limits), `storage.ts` (the Gateway's SQLite migrations, pruning and duplicate-event claims), `log.ts`, `env.ts`
 - `src/gateway/`: the Durable Object lifecycle, the WebSocket connection, and interaction handling
 - `src/chat/`: replies to mentions and DMs using OpenAI, with slash commands available as tools
-- `src/commands/`: slash and message commands, registered in `index.ts`
+- `src/commands/`: slash and message commands, registered in `index.ts` and run by `runner.ts`, which charges their Uses
 - `src/radio/`: the `RadioPlayer` Durable Object, the callback its container uses to reach the Gateway, and Radio Browser lookups
 - `voice/`: the radio's container image and its server, which holds the voice connection and streams the station. It has its own `package.json`; `npm install` at the root installs it too.
-- `test/`: Vitest tests and fixtures
+- `test/`: Vitest tests and fixtures. When writing tests, read `CODING_STANDARDS.md` for the fakes to use and what to assert.
 
 ## Investigating issues
 
