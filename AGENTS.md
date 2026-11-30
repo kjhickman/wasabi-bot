@@ -37,8 +37,6 @@ Production is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrang
 - Verify with `npm run check` and `npm test`
 - Pushing to `main` deploys to prod: CI verifies the push, then runs `npm run deploy`
 - Tautological tests are considered harmful
-- After editing `wrangler.jsonc`, rerun `npm install` to regenerate the Worker types
-- Commit messages are one lowercase line, aiming for 50 characters and never over 72, with no body
 
 ## Agent skills
 

@@ -1,0 +1,22 @@
+# Commit messages are one line that starts in lowercase, at most 72 characters (aim for 50), with no body.
+msg=$(sed -e '/^# -\{24\} >8 -\{24\}$/,$d' -e '/^#/d' "$1")
+subject=$(printf '%s\n' "$msg" | sed -n '1p')
+body=$(printf '%s\n' "$msg" | sed '1d' | tr -d '[:space:]')
+
+case "$subject" in
+'Merge '* | 'Revert '* | 'fixup! '* | 'squash! '* | 'amend! '*) exit 0 ;;
+esac
+
+fail() {
+  echo "commit-msg: $1" >&2
+  echo "  $subject" >&2
+  exit 1
+}
+
+[ -n "$subject" ] || fail 'write a one-line message'
+[ -z "$body" ] || fail 'use one line with no body'
+case "$subject" in
+[[:upper:]]*) fail 'start the message in lowercase' ;;
+esac
+[ "${#subject}" -le 72 ] || fail "keep it to 72 characters or fewer (this one is ${#subject})"
+[ "${#subject}" -le 50 ] || echo "commit-msg: aim for 50 characters or fewer (this one is ${#subject})" >&2
