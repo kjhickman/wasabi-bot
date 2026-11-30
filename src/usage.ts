@@ -1,7 +1,7 @@
 export const USAGE_WINDOW_MS = 24 * 60 * 60 * 1_000;
 const LIMITS = {
-  image: { user: 50, bot: 100, label: 'images' },
-  text: { user: 100, bot: 200, label: 'requests' },
+  image: { user: 50, shared: 100, label: 'images' },
+  text: { user: 100, shared: 200, label: 'requests' },
 };
 
 export type UsageKind = keyof typeof LIMITS;
@@ -15,7 +15,7 @@ export function takeUsage(
   userId: string,
   now = Date.now(),
 ): Usage {
-  const { user, bot, label } = LIMITS[kind];
+  const { user, shared, label } = LIMITS[kind];
   const since = now - USAGE_WINDOW_MS;
   const mine = sql
     .exec<{ count: number; oldest: number | null }>(
@@ -38,10 +38,10 @@ export function takeUsage(
       since,
     )
     .one();
-  if (everyone.count >= bot) {
+  if (everyone.count >= shared) {
     return {
       ok: false,
-      reason: `I've used all ${bot} of my ${label} for today across everyone. Try again in ${formatDuration(everyone.oldest! + USAGE_WINDOW_MS - now)}.`,
+      reason: `I've used all ${shared} of my ${label} for today across everyone. Try again in ${formatDuration(everyone.oldest! + USAGE_WINDOW_MS - now)}.`,
     };
   }
   const { id } = sql

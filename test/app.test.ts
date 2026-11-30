@@ -3,9 +3,9 @@ import app from '../src/app.ts';
 import type { Env } from '../src/env.ts';
 
 const stub = {
-  status: vi.fn(async () => ({ running: false })),
-  start: vi.fn(async () => ({ running: true })),
-  stop: vi.fn(async () => ({ running: false })),
+  status: vi.fn(async () => ({ started: false })),
+  start: vi.fn(async () => ({ started: true })),
+  stop: vi.fn(async () => ({ started: false })),
 };
 const getByName = vi.fn(() => stub);
 const env = {
@@ -22,7 +22,7 @@ describe('Gateway controls', () => {
     ['status', 'GET', false],
     ['start', 'POST', true],
     ['stop', 'POST', false],
-  ] as const)('runs %s for an authenticated caller', async (action, method, running) => {
+  ] as const)('runs %s for an authenticated caller', async (action, method, started) => {
     const response = await app.fetch(
       new Request(`https://bot.test/gateway/${action}`, {
         method,
@@ -33,7 +33,7 @@ describe('Gateway controls', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
-    expect(await response.json()).toEqual({ running });
+    expect(await response.json()).toEqual({ started });
     expect(stub[action]).toHaveBeenCalledOnce();
   });
 

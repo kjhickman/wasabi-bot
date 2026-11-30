@@ -11,6 +11,18 @@ export class TestGateway extends DiscordGateway {
     this.ctx.abort('Test Gateway restart');
   }
 
+  // Lifecycles were saved this way before `enabled` was renamed `started`.
+  saveLegacyLifecycle(): void {
+    this.ctx.storage.kv.put('lifecycle', {
+      enabled: true,
+      session: null,
+      retryAt: 0,
+      failures: 0,
+      identifyAfter: 0,
+      error: null,
+    });
+  }
+
   zombie(): void {
     this.connection!.close(3010);
   }
@@ -45,6 +57,10 @@ export default {
     }
     if (path === '/_test/fail-alarm') {
       await gateway.failAlarm();
+      return new Response(null, { status: 204 });
+    }
+    if (path === '/_test/legacy-lifecycle') {
+      await gateway.saveLegacyLifecycle();
       return new Response(null, { status: 204 });
     }
     if (path === '/_test/zombie') {

@@ -89,7 +89,7 @@ function join(guildId: string, channelId: string) {
   joined.subscribe(player);
   joined.on('stateChange', (from, to) => console.log(`Voice: ${from.status} -> ${to.status}`));
   joined.on('error', (error) => console.error('Voice error:', error.message));
-  // Being moved reconnects within a few seconds. Anything else that disconnects ends the session.
+  // Being moved reconnects within a few seconds. Anything else that disconnects stops the radio.
   joined.on(VoiceConnectionStatus.Disconnected, async () => {
     try {
       await Promise.race([

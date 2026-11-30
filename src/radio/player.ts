@@ -17,7 +17,7 @@ const START_TIMEOUT_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 const PLAY_TIMEOUT_MS = 60_000;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1_000;
-const MAX_SESSION_MS = 12 * 60 * 60 * 1_000;
+const MAX_PLAY_MS = 12 * 60 * 60 * 1_000;
 const START_FAILED =
   "The radio couldn't start. If the bot was just updated, try again in a minute.";
 const PLAY_FAILED = "The radio couldn't play that station.";
@@ -27,7 +27,7 @@ export interface Station {
   url: string;
 }
 
-interface Session {
+interface Playing {
   guildId: string;
   channelId: string;
   startedAt: number;
@@ -38,6 +38,12 @@ export class RadioPlayer extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    // Radios that were playing before the rename saved this as `session`.
+    const legacy = ctx.storage.kv.get<Playing>('session');
+    if (legacy) {
+      ctx.storage.kv.put('playing', legacy);
+      ctx.storage.kv.delete('session');
+    }
     // A deploy restarts the Durable Object but leaves its container running.
     if (ctx.container?.running) void ctx.blockConcurrencyWhile(() => this.watch());
   }
@@ -63,22 +69,22 @@ export class RadioPlayer extends DurableObject<Env> {
       await this.shutDown(guildId);
       return reason;
     }
-    this.save({ guildId, channelId, startedAt: this.session?.startedAt ?? Date.now() });
+    this.save({ guildId, channelId, startedAt: this.playing?.startedAt ?? Date.now() });
     await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
     return undefined;
   }
 
   async stop() {
-    const session = this.session;
-    await this.shutDown(session?.guildId);
-    return session !== null;
+    const playing = this.playing;
+    await this.shutDown(playing?.guildId);
+    return playing !== null;
   }
 
   async voiceEvent(packet: GatewayVoiceStateUpdateDispatch | GatewayVoiceServerUpdateDispatch) {
     if (!this.ctx.container?.running) return;
-    const session = this.session;
-    if (session && packet.t === GatewayDispatchEvents.VoiceStateUpdate && packet.d.channel_id) {
-      this.save({ ...session, channelId: packet.d.channel_id });
+    const playing = this.playing;
+    if (playing && packet.t === GatewayDispatchEvents.VoiceStateUpdate && packet.d.channel_id) {
+      this.save({ ...playing, channelId: packet.d.channel_id });
     }
     await this.request('/voice', packet).catch((error: unknown) =>
       log.error('Radio voice event failed', { guildId: packet.d.guild_id, error }),
@@ -90,14 +96,14 @@ export class RadioPlayer extends DurableObject<Env> {
     try {
       await this.check();
     } catch (error) {
-      log.error('Radio watchdog failed', { guildId: this.session?.guildId, error });
-      if (this.session) await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
+      log.error('Radio watchdog failed', { guildId: this.playing?.guildId, error });
+      if (this.playing) await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
     }
   }
 
   private async check() {
-    const session = this.session;
-    if (!session || !this.ctx.container?.running) {
+    const playing = this.playing;
+    if (!playing || !this.ctx.container?.running) {
       await this.stop();
       return;
     }
@@ -105,9 +111,9 @@ export class RadioPlayer extends DurableObject<Env> {
       (response) => response.json<{ active: boolean }>(),
       () => undefined,
     );
-    const listeners = await gateway(this.env).listeners(session.guildId, session.channelId);
+    const listeners = await gateway(this.env).listeners(playing.guildId, playing.channelId);
     const now = Date.now();
-    if (!status?.active || listeners === 0 || now - session.startedAt >= MAX_SESSION_MS) {
+    if (!status?.active || listeners === 0 || now - playing.startedAt >= MAX_PLAY_MS) {
       await this.stop();
       return;
     }
@@ -150,11 +156,11 @@ export class RadioPlayer extends DurableObject<Env> {
     }
   }
 
-  // Takes the guild rather than reading the session, since a failed start may have joined
-  // the channel without one.
+  // Takes the guild rather than reading what's playing, since a failed start may have joined
+  // the channel before anything played.
   private async shutDown(guildId: string | undefined) {
-    // Forget the session first, so the container's exit doesn't leave a second time.
-    this.ctx.storage.kv.delete('session');
+    // Forget what's playing first, so the container's exit doesn't leave a second time.
+    this.ctx.storage.kv.delete('playing');
     await this.ctx.storage.deleteAlarm();
     const container = this.ctx.container!;
     if (container.running) await container.destroy();
@@ -173,10 +179,10 @@ export class RadioPlayer extends DurableObject<Env> {
   }
 
   private async containerExited(reason: unknown) {
-    const session = this.session;
-    if (!session) return;
-    log.error('Radio container stopped unexpectedly', { guildId: session.guildId, error: reason });
-    await this.shutDown(session.guildId);
+    const playing = this.playing;
+    if (!playing) return;
+    log.error('Radio container stopped unexpectedly', { guildId: playing.guildId, error: reason });
+    await this.shutDown(playing.guildId);
   }
 
   private async leaveVoice(guildId: string) {
@@ -199,12 +205,12 @@ export class RadioPlayer extends DurableObject<Env> {
     });
   }
 
-  private get session() {
-    return this.ctx.storage.kv.get<Session>('session') ?? null;
+  private get playing() {
+    return this.ctx.storage.kv.get<Playing>('playing') ?? null;
   }
 
-  private save(session: Session) {
-    this.ctx.storage.kv.put('session', session);
+  private save(playing: Playing) {
+    this.ctx.storage.kv.put('playing', playing);
   }
 }
 

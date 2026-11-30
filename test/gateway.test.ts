@@ -28,7 +28,7 @@ interface DiscordState {
 }
 
 interface Status {
-  running: boolean;
+  started: boolean;
   connected: boolean;
   retryAt: string | null;
   error: string | null;
@@ -230,7 +230,7 @@ describe('Gateway in workerd', () => {
     createRuntime();
     await reconcile();
 
-    expect(await status()).toMatchObject({ running: false, connected: false });
+    expect(await status()).toMatchObject({ started: false, connected: false });
     expect((await discordState()).discoveries).toBe(0);
     expect(await (await runtime!.dispatchFetch('https://bot.test/_test/alarm')).json()).toBeNull();
   });
@@ -246,7 +246,7 @@ describe('Gateway in workerd', () => {
     expect(state.packets.filter((packet) => packet.op === 2)).toHaveLength(1);
     expect(state.packets.find((packet) => packet.op === 2)!.d.presence!.status).toBe('online');
     expect(state.connections).toBe(1);
-    expect((await status()).running).toBe(true);
+    expect((await status()).started).toBe(true);
     expect(JSON.stringify(await status())).not.toMatch(
       /bot-token|control-token|fake-session|openai-token/,
     );
@@ -292,7 +292,7 @@ describe('Gateway in workerd', () => {
     await (await runtime!.dispatchFetch('https://bot.test/_test/crash')).text();
     await reconcile();
 
-    expect(await status()).toMatchObject({ running: false, connected: false });
+    expect(await status()).toMatchObject({ started: false, connected: false });
     expect(await (await runtime!.dispatchFetch('https://bot.test/_test/alarm')).json()).toBeNull();
     await vi.waitFor(async () => expect((await discordState()).connections).toBe(0));
     expect((await discordState()).packets.filter((packet) => packet.op === 2)).toHaveLength(1);
@@ -305,8 +305,18 @@ describe('Gateway in workerd', () => {
     await (await control('stop')).text();
     await reconcile();
 
-    expect((await status()).running).toBe(false);
+    expect((await status()).started).toBe(false);
     expect((await discordState()).discoveries).toBe(1);
+  }, 15_000);
+
+  it('stays started when its lifecycle was saved as enabled', async () => {
+    createRuntime();
+    await (await runtime!.dispatchFetch('https://bot.test/_test/legacy-lifecycle')).text();
+    await (await runtime!.dispatchFetch('https://bot.test/_test/crash')).text();
+    await reconcile();
+    await connected();
+
+    expect((await status()).started).toBe(true);
   }, 15_000);
 
   it('restores the resume URL, session and checkpointed sequence after a DO reset', async () => {
@@ -449,7 +459,7 @@ describe('Gateway in workerd', () => {
     await reconcile();
     await reconcile();
 
-    expect((await status()).running).toBe(false);
+    expect((await status()).started).toBe(false);
     expect((await discordState()).discoveries).toBe(1);
   }, 15_000);
 
@@ -597,7 +607,7 @@ describe('Gateway in workerd', () => {
     await reconcile();
 
     await vi.waitFor(async () => expect((await discordState()).connections).toBe(0));
-    expect(await status()).toMatchObject({ running: false, connected: false });
+    expect(await status()).toMatchObject({ started: false, connected: false });
     expect((await discordState()).discoveries).toBe(1);
   });
 
@@ -666,7 +676,7 @@ describe('Gateway in workerd', () => {
     await (await fake('release', {})).text();
     await reconcile();
 
-    expect(await status()).toMatchObject({ running: false, connected: false, error: null });
+    expect(await status()).toMatchObject({ started: false, connected: false, error: null });
     expect((await discordState()).connections).toBe(0);
   });
 });

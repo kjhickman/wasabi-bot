@@ -35,7 +35,7 @@ const COMMANDS = JSON.stringify(
 );
 
 interface Lifecycle {
-  enabled: boolean;
+  started: boolean;
   session: Session | null;
   retryAt: number;
   failures: number;
@@ -56,13 +56,16 @@ export class DiscordGateway extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
-      enabled: env.GATEWAY_MODE === 'prod',
+      started: env.GATEWAY_MODE === 'prod',
       session: null,
       retryAt: 0,
       failures: 0,
       identifyAfter: 0,
       error: null,
     };
+    // Lifecycles saved before `enabled` was renamed `started` still say `enabled`.
+    const { enabled, ...saved } = this.lifecycle as Lifecycle & { enabled?: boolean };
+    if (enabled !== undefined) this.lifecycle = { ...saved, started: enabled };
     // Sessions saved before they held the bot user can't tell chat who the bot is.
     if (this.lifecycle.session && !this.lifecycle.session.user) this.lifecycle.session = null;
     migrate(ctx.storage.sql);
@@ -72,7 +75,7 @@ export class DiscordGateway extends DurableObject<Env> {
     const { retryAt, error } = this.lifecycle;
     return {
       mode: this.env.GATEWAY_MODE,
-      running: this.shouldRun(),
+      started: this.lifecycle.started,
       connected: this.connection?.connected ?? false,
       retryAt: retryAt > Date.now() ? new Date(retryAt).toISOString() : null,
       lastHeartbeatAck: this.connection?.lastAck ?? null,
@@ -83,7 +86,7 @@ export class DiscordGateway extends DurableObject<Env> {
   }
 
   async start() {
-    this.update({ enabled: true, retryAt: 0, failures: 0, error: null });
+    this.update({ started: true, retryAt: 0, failures: 0, error: null });
     return this.ensureConnected();
   }
 
@@ -117,7 +120,7 @@ export class DiscordGateway extends DurableObject<Env> {
       await this.ctx.storage.deleteAll();
       return this.status();
     }
-    if (!this.shouldRun()) return this.status();
+    if (!this.lifecycle.started) return this.status();
     const token = this.env.DISCORD_BOT_TOKEN;
     if (!token || !this.env.GATEWAY_CONTROL_TOKEN) {
       await this.halt(
@@ -127,7 +130,7 @@ export class DiscordGateway extends DurableObject<Env> {
     }
     this.save();
     await this.armAlarm();
-    if (!this.shouldRun()) return this.status();
+    if (!this.lifecycle.started) return this.status();
     this.ctx.waitUntil(this.syncCommands(token));
     if (this.connection && !this.connection.alive) {
       log.warn('Gateway connection died without closing');
@@ -151,12 +154,8 @@ export class DiscordGateway extends DurableObject<Env> {
       await this.ensureConnected();
     } catch (error) {
       log.error('Gateway alarm failed', { error });
-      if (this.shouldRun()) await this.armAlarm();
+      if (this.lifecycle.started) await this.armAlarm();
     }
-  }
-
-  private shouldRun() {
-    return this.lifecycle.enabled;
   }
 
   private save() {
@@ -171,7 +170,7 @@ export class DiscordGateway extends DurableObject<Env> {
   private async halt(error: string | null) {
     if (error) log.error('Gateway halted', { reason: error });
     else log.info('Gateway stopped');
-    this.update({ enabled: false, session: null, retryAt: 0, error });
+    this.update({ started: false, session: null, retryAt: 0, error });
     this.disconnect();
     await this.ctx.storage.deleteAlarm();
   }
@@ -232,7 +231,7 @@ export class DiscordGateway extends DurableObject<Env> {
 
   private async attemptConnection(token: string) {
     const generation = this.generation;
-    const stale = () => generation !== this.generation || !this.shouldRun();
+    const stale = () => generation !== this.generation || !this.lifecycle.started;
     try {
       const response = await discordFetch(Routes.gatewayBot(), {
         token,
@@ -290,7 +289,7 @@ export class DiscordGateway extends DurableObject<Env> {
         this.update({ identifyAfter: Date.now() + this.identifyCooldownMs });
       },
       onDispatch: (packet) => {
-        if (!this.shouldRun()) return;
+        if (!this.lifecycle.started) return;
         const { session } = connection;
         this.lastEvent = packet.t;
         this.lifecycle.session = session;
@@ -312,7 +311,7 @@ export class DiscordGateway extends DurableObject<Env> {
         }
       },
       onClose: (code, resumable, reason) => {
-        if (!this.shouldRun()) return;
+        if (!this.lifecycle.started) return;
         if (FATAL_CLOSE_CODES.has(code)) {
           void this.halt(
             `Discord closed the Gateway (${code}); check the bot token, intents, and shard configuration, then start it again.`,
@@ -325,7 +324,7 @@ export class DiscordGateway extends DurableObject<Env> {
         log.warn('Gateway disconnected', { code, reason, resumable, failures, retryAt });
       },
       onReconnect: () => {
-        if (!this.shouldRun()) return;
+        if (!this.lifecycle.started) return;
         log.info("Gateway reconnecting at Discord's request");
         this.disconnect(RESUMABLE_CLOSE_CODE);
         this.ctx.waitUntil(this.ensureConnected());

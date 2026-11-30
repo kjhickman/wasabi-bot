@@ -199,18 +199,22 @@ describe('RadioPlayer', () => {
     },
   );
 
-  it('watches a container that kept running through a restart', async () => {
-    container.start();
-    kv.set('session', { guildId: '300', channelId: '400', startedAt: Date.now() });
+  // Radios that were playing before the rename saved this as `session`.
+  it.each(['playing', 'session'])(
+    'watches a container that kept running through a restart, saved as %s',
+    async (key) => {
+      container.start();
+      kv.set(key, { guildId: '300', channelId: '400', startedAt: Date.now() });
 
-    createPlayer();
-    container.crash();
+      createPlayer();
+      container.crash();
 
-    await vi.waitFor(() =>
-      expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE),
-    );
-    expect(container.setInactivityTimeout).toHaveBeenCalledOnce();
-  });
+      await vi.waitFor(() =>
+        expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE),
+      );
+      expect(container.setInactivityTimeout).toHaveBeenCalledOnce();
+    },
+  );
 
   describe('voice events', () => {
     const state = {
