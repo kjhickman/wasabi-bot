@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { Env } from '../src/env.ts';
-import { Radio, RadioCallback } from '../src/radio/player.ts';
+import { Radio, RadioCallback } from '../src/radio/durable-object.ts';
 
 vi.mock('cloudflare:workers', async (importOriginal) => {
   class Base {

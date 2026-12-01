@@ -1,7 +1,7 @@
 import type { APIApplicationCommandOptionChoice } from 'discord-api-types/v10';
 import { CommandError } from '../commands/command.ts';
 import { log, preview } from '../log.ts';
-import type { Station } from './player.ts';
+import type { Station } from './durable-object.ts';
 
 const API_URL = 'https://all.api.radio-browser.info/json';
 const HEADERS = { 'User-Agent': 'wasabi-bot/0.1' };
