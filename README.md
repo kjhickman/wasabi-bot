@@ -22,7 +22,7 @@ These read `GATEWAY_URL` and `GATEWAY_CONTROL_TOKEN` from `.env.staging`. Stop i
 
 ### Releasing
 
-A **Release** is a `v*` tag on a commit on `main`. Pushing one runs CI on that commit and deploys it to **Prod** (Worker `discord-bot-prod`). Nothing else in the repo needs editing:
+A **Release** is a `v*` tag on a commit on `main`. Pushing one runs CI on that commit and deploys it to **Prod** (Worker `discord-bot-prod`). Tag a commit only after its Staging deploy has finished, so Prod reuses the radio image Staging built rather than building its own at the same time. Nothing else in the repo needs editing:
 
 ```sh
 git fetch origin
