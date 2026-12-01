@@ -10,6 +10,7 @@ import {
 import { createChatTools, type ToolContext } from './tools.ts';
 import {
   discordFetch,
+  linkExpired,
   MAX_MESSAGE_LENGTH,
   messageRequest,
   responseDetails,
@@ -252,11 +253,6 @@ function firstImage(sources: (Pick<APIMessage, 'attachments'> | null | undefined
   return sources
     .flatMap((source) => source?.attachments ?? [])
     .find((attachment) => attachment.content_type?.startsWith('image/'));
-}
-
-function linkExpired(url: string) {
-  const expiry = new URL(url).searchParams.get('ex');
-  return expiry !== null && Number.parseInt(expiry, 16) * 1_000 <= Date.now();
 }
 
 type Typing = ReturnType<typeof typingIndicator>;

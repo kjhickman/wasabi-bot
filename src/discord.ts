@@ -76,6 +76,15 @@ export function snowflakeTime(id: string) {
   return Number(BigInt(id) >> 22n) + DISCORD_EPOCH_MS;
 }
 
+export function compareSnowflakes(a: string, b: string) {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+export function linkExpired(url: string) {
+  const expiry = new URL(url).searchParams.get('ex');
+  return expiry !== null && Number.parseInt(expiry, 16) * 1_000 <= Date.now();
+}
+
 export function stringOption(data: APIChatInputApplicationCommandInteractionData, name: string) {
   const option = data.options?.find((option) => option.name === name);
   return option?.type === ApplicationCommandOptionType.String ? option.value.trim() : '';

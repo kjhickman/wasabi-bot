@@ -1,5 +1,5 @@
 import type { APIMessage } from 'discord-api-types/v10';
-import { compareSnowflakes } from '../gateway/channel-cache.ts';
+import { compareSnowflakes } from '../discord.ts';
 
 const WINDOW = 50;
 const WINDOW_LIMIT = 70;

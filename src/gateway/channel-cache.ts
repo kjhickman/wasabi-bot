@@ -4,6 +4,7 @@ import {
   type GatewayDispatchPayload,
   type GatewayMessageUpdateDispatchData,
 } from 'discord-api-types/v10';
+import { compareSnowflakes } from '../discord.ts';
 
 const CACHED_CHANNELS = 50;
 const MESSAGES_PER_CHANNEL = 100;
@@ -21,10 +22,6 @@ interface Channel {
   pending: Change[];
   hydrating: Promise<void> | undefined;
   anchorId: string | undefined;
-}
-
-export function compareSnowflakes(a: string, b: string) {
-  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 export class ChannelCache {
