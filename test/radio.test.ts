@@ -18,14 +18,18 @@ import { createUsage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
+const JAZZ_STREAM = 'http://jking.cdnstream1.com/b22139_128mp3';
 const JAZZ = {
   stationuuid: 'd28420a4-eccf-47a2-ace1-088c7e7cb7e0',
   name: '  101 SMOOTH JAZZ ',
   codec: 'MP3',
   bitrate: 192,
   countrycode: 'US',
+  url: JAZZ_STREAM,
+  url_resolved: JAZZ_STREAM,
 };
-const JAZZ_STREAM = 'http://jking.cdnstream1.com/b22139_128mp3';
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const PLAYING = 'Playing **101 SMOOTH JAZZ** in <#400>.';
 const signal = new AbortController().signal;
 const defer = vi.fn(async () => {});
@@ -46,7 +50,6 @@ const env = {
 } as unknown as CommandEnv;
 let stations: object[];
 let tagged: object[];
-let streamName: string;
 let voiceChannel: string | null;
 let nextId = 0;
 
@@ -54,6 +57,17 @@ function requested(path: string) {
   return fetchMock.mock.calls
     .map(([url]) => new URL(String(url)))
     .filter((url) => url.pathname === path);
+}
+
+function answerUrlLookup(answer: () => Promise<Response>) {
+  const otherwise = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((input, init) =>
+    new URL(String(input)).pathname.startsWith('/json/url/') ? answer() : otherwise(input, init),
+  );
+}
+
+function neverAnswered() {
+  return new Promise<Response>(() => {});
 }
 
 function command(subcommand: string, options: object[] = []) {
@@ -103,10 +117,13 @@ function edits() {
     .map(([, init]) => JSON.parse((init!.body as FormData).get('payload_json') as string));
 }
 
+let clock = Date.UTC(2026, 11, 1);
+
 beforeEach(() => {
+  clock += HOUR;
+  vi.useFakeTimers({ toFake: ['Date'], now: clock });
   stations = [JAZZ];
   tagged = [];
-  streamName = JAZZ.name;
   voiceChannel = '400';
   defer.mockClear();
   play.mockReset().mockResolvedValue(undefined);
@@ -119,7 +136,7 @@ beforeEach(() => {
       return Response.json(url.searchParams.has('tag') ? tagged : stations);
     }
     if (url.pathname === `/json/url/${JAZZ.stationuuid}`) {
-      return Response.json({ ok: true, name: streamName, url: JAZZ_STREAM });
+      return Response.json({ ok: true, name: JAZZ.name, url: JAZZ_STREAM });
     }
     if (url.pathname === '/api/v10/guilds/300/voice-states/200') {
       return voiceChannel
@@ -135,12 +152,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('findStation', () => {
-  it('looks up a station by name and asks Radio Browser for its stream, which counts the play', async () => {
+  it('plays a station found by name, and still counts the play with the directory', async () => {
     expect(await findStation('jazz', signal)).toEqual({
       name: '101 SMOOTH JAZZ',
       url: JAZZ_STREAM,
@@ -167,10 +185,90 @@ describe('findStation', () => {
     expect(requested(`/json/url/${JAZZ.stationuuid}`)).toHaveLength(1);
   });
 
-  it('takes a station ID from autocomplete without searching', async () => {
+  it("takes the stream from the search result, not from the directory's lookup", async () => {
+    answerUrlLookup(async () =>
+      Response.json({ ok: true, name: 'Elsewhere', url: 'http://elsewhere.example/stream' }),
+    );
+
+    expect(await findStation('jazz', signal)).toEqual({
+      name: '101 SMOOTH JAZZ',
+      url: JAZZ_STREAM,
+    });
+  });
+
+  it('does not wait on the play-count ping to play a station found by name', async () => {
+    answerUrlLookup(neverAnswered);
+
+    expect(await findStation('jazz', signal)).toEqual({
+      name: '101 SMOOTH JAZZ',
+      url: JAZZ_STREAM,
+    });
+    expect(requested(`/json/url/${JAZZ.stationuuid}`)).toHaveLength(1);
+  });
+
+  it.each([
+    ['an error', async () => new Response('Down', { status: 500 })],
+    ['no answer at all', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('still plays a station found by name when the play-count ping gets %s', async (_, answer) => {
+    answerUrlLookup(answer);
+
+    expect(await findStation('jazz', signal)).toEqual({
+      name: '101 SMOOTH JAZZ',
+      url: JAZZ_STREAM,
+    });
+  });
+
+  it('uses the listed stream when the directory has not resolved one', async () => {
+    stations = [{ ...JAZZ, url_resolved: '', url: 'http://listed.example/jazz' }];
+
+    expect(await findStation('jazz', signal)).toEqual({
+      name: '101 SMOOTH JAZZ',
+      url: 'http://listed.example/jazz',
+    });
+  });
+
+  it('explains when the directory lists no stream for the station it found', async () => {
+    stations = [{ ...JAZZ, url_resolved: '', url: '' }];
+
+    await expect(findStation('jazz', signal)).rejects.toEqual(
+      new CommandError(`I couldn't find a station called "jazz".`),
+    );
+  });
+
+  it('resolves a station picked from suggestions without a directory lookup', async () => {
+    await stationChoices('jazz', signal);
+    fetchMock.mockClear();
+    answerUrlLookup(neverAnswered);
+
     expect(await findStation(JAZZ.stationuuid, signal)).toEqual({
       name: '101 SMOOTH JAZZ',
       url: JAZZ_STREAM,
+    });
+    expect(requested('/json/stations/search')).toEqual([]);
+    expect(requested(`/json/url/${JAZZ.stationuuid}`)).toHaveLength(1);
+  });
+
+  it('asks the directory for a station it last saw five minutes ago', async () => {
+    await stationChoices('jazz', signal);
+    vi.advanceTimersByTime(5 * MINUTE);
+    answerUrlLookup(async () =>
+      Response.json({ ok: true, name: 'Moved Jazz', url: 'http://moved.example/jazz' }),
+    );
+
+    expect(await findStation(JAZZ.stationuuid, signal)).toEqual({
+      name: 'Moved Jazz',
+      url: 'http://moved.example/jazz',
+    });
+  });
+
+  it('looks up a raw station ID it has not seen in the directory', async () => {
+    answerUrlLookup(async () =>
+      Response.json({ ok: true, name: 'Directory Name', url: 'http://directory.example/jazz' }),
+    );
+
+    expect(await findStation(JAZZ.stationuuid, signal)).toEqual({
+      name: 'Directory Name',
+      url: 'http://directory.example/jazz',
     });
     expect(requested('/json/stations/search')).toEqual([]);
   });
@@ -233,6 +331,53 @@ describe('stationChoices', () => {
     expect(choice!.name).toHaveLength(100);
     expect(choice!.name).toMatch(/^Jazz Jazz .*… · US$/);
   });
+
+  it('reuses the suggestions for a query for five minutes', async () => {
+    await stationChoices('jazz', signal);
+    await stationChoices('jazz', signal);
+
+    expect(requested('/json/stations/search')).toHaveLength(1);
+  });
+
+  it('searches again once the suggestions are five minutes old', async () => {
+    await stationChoices('jazz', signal);
+    vi.advanceTimersByTime(5 * MINUTE - 1_000);
+    await stationChoices('jazz', signal);
+    expect(requested('/json/stations/search')).toHaveLength(1);
+
+    vi.advanceTimersByTime(1_000);
+    await stationChoices('jazz', signal);
+
+    expect(requested('/json/stations/search')).toHaveLength(2);
+  });
+
+  it('shares suggestions between queries that differ only in case or spacing', async () => {
+    await stationChoices('Smooth  Jazz', signal);
+    await stationChoices(' smooth jazz ', signal);
+
+    expect(requested('/json/stations/search')).toHaveLength(1);
+  });
+
+  it('forgets the oldest query once it holds 200', async () => {
+    for (let i = 0; i <= 200; i++) await stationChoices(`query ${i}`, signal);
+    expect(requested('/json/stations/search')).toHaveLength(201);
+
+    await stationChoices('query 200', signal);
+    expect(requested('/json/stations/search')).toHaveLength(201);
+
+    await stationChoices('query 0', signal);
+    expect(requested('/json/stations/search')).toHaveLength(202);
+  });
+
+  it('asks again after a search fails rather than remembering the failure', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('Down', { status: 502 }));
+
+    await expect(stationChoices('jazz', signal)).rejects.toThrow('Radio Browser returned HTTP 502');
+    expect(await stationChoices('jazz', signal)).toEqual([
+      { name: '101 SMOOTH JAZZ · US · MP3 · 192 kbps', value: JAZZ.stationuuid },
+    ]);
+    expect(requested('/json/stations/search')).toHaveLength(2);
+  });
 });
 
 describe('searchStations', () => {
@@ -275,6 +420,23 @@ describe('searchStations', () => {
       ['classic rock', null],
       [null, 'classic rock'],
     ]);
+  });
+
+  it('lets a station from a station search be played by its ID without a directory lookup', async () => {
+    const genreStation = '5b7f8c2e-0d4a-4c1b-9e3f-2a6d8e1f0b93';
+    stations = [];
+    tagged = [
+      station(3, 90, { stationuuid: genreStation, url_resolved: 'http://genre.example/rock' }),
+    ];
+    await searchStations('classic rock', signal);
+    fetchMock.mockClear();
+    answerUrlLookup(neverAnswered);
+
+    expect(await findStation(genreStation, signal)).toEqual({
+      name: 'Station 3',
+      url: 'http://genre.example/rock',
+    });
+    expect(requested('/json/stations/search')).toEqual([]);
   });
 
   it('keeps the eight most played', async () => {
@@ -320,14 +482,14 @@ describe('/radio', () => {
     });
 
     const playing = radio.execute(playCommand('jazz'), { ...caller, env, signal });
-    await vi.waitFor(() => expect(requested(`/json/url/${JAZZ.stationuuid}`)).toHaveLength(1));
+    await vi.waitFor(() => expect(requested('/json/stations/search')).toHaveLength(2));
     release();
 
     expect((await playing).content).toBe(PLAYING);
   });
 
   it('escapes markdown in station names', async () => {
-    streamName = '*Smooth* Jazz_FM';
+    stations = [{ ...JAZZ, name: '*Smooth* Jazz_FM' }];
 
     const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
@@ -558,6 +720,31 @@ describe('/radio autocomplete', () => {
         },
       },
     ]);
+  });
+
+  it('plays a station picked from suggestions without waiting on the directory', async () => {
+    await handle(typing('jazz'));
+    fetchMock.mockClear();
+    answerUrlLookup(neverAnswered);
+
+    await handle(interaction(InteractionType.ApplicationCommand, playCommand(JAZZ.stationuuid)));
+
+    expect(play).toHaveBeenCalledExactlyOnceWith('300', '400', {
+      name: '101 SMOOTH JAZZ',
+      url: JAZZ_STREAM,
+    });
+    expect(edits()).toEqual([
+      { content: PLAYING, allowed_mentions: { parse: [] }, attachments: [] },
+    ]);
+  });
+
+  it('suggests the same stations for the empty query without asking again', async () => {
+    await handle(typing(''));
+    await handle(typing(''));
+
+    expect(requested('/json/stations/search')).toHaveLength(1);
+    expect(callbacks()).toHaveLength(2);
+    expect(callbacks()[1]).toEqual(callbacks()[0]);
   });
 
   it('suggests nothing when Radio Browser fails', async () => {
