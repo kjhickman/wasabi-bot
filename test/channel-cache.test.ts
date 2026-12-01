@@ -22,7 +22,7 @@ let channelCache: ChannelCache;
 let context: EventContext;
 let usage: Usage;
 let openai: ReturnType<typeof fakeOpenAI>;
-let historyFor: () => Promise<Response>;
+let historyFor: (path: string) => Promise<Response>;
 let nextReplyId: number;
 
 function calls(path: string) {
@@ -89,7 +89,7 @@ beforeEach(() => {
   fetchMock.mockImplementation(async (url, init) => {
     const path = String(url);
     if (path.endsWith('/typing')) return new Response(null, { status: 204 });
-    if (path.includes('/messages?')) return historyFor();
+    if (path.includes('/messages?')) return historyFor(path);
     if (init?.method === 'POST') return Response.json(postedReply(path, init));
     return Response.json({ id: 'reply' });
   });
@@ -272,6 +272,29 @@ describe('a channel the Gateway has cached', () => {
 
     expect(historyReads('1')).toBe(1);
     expect(historyReads('2')).toBe(2);
+  });
+
+  it('keeps a message that arrives during a read that fifty other channels outlast', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    historyFor = async (path) => {
+      if (!path.includes('/channels/1/')) return Response.json([]);
+      await gate;
+      return Response.json([message('3', 'earlier', sam, '1')]);
+    };
+
+    const first = deliver('MESSAGE_CREATE', mention('9', 'hi', '1'));
+    await vi.waitFor(() => expect(historyReads('1')).toBe(1));
+    for (let channel = 2; channel <= 51; channel++) {
+      await deliver('MESSAGE_CREATE', mention(String(1000 + channel), 'hi', String(channel)));
+    }
+    await deliver('MESSAGE_CREATE', message('12', 'late note', sam, '1'));
+    release();
+    await first;
+    await deliver('MESSAGE_CREATE', mention('200', 'and tacos?', '1'));
+
+    expect(historyReads('1')).toBe(1);
+    expect(requests().at(-1)).toContainEqual({ role: 'user', content: 'sam: late note' });
   });
 
   it('does not keep a channel whose history could not be read', async () => {

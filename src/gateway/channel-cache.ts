@@ -99,12 +99,16 @@ export class ChannelCache {
       anchorId: undefined,
     };
     this.channels.set(channelId, channel);
-    while (this.channels.size > CACHED_CHANNELS) {
-      this.channels.delete(this.channels.keys().next().value!);
-    }
     channel.hydrating = this.fill(channel, anchor, fetchRecent);
     await channel.hydrating;
     return channel.messages.slice();
+  }
+
+  private evictSettled() {
+    const settled = [...this.channels.values()].filter((channel) => !channel.hydrating);
+    for (const channel of settled.slice(0, Math.max(0, settled.length - CACHED_CHANNELS))) {
+      this.channels.delete(channel.id);
+    }
   }
 
   private async fill(channel: Channel, anchor: APIMessage, fetchRecent: Fetch) {
@@ -123,6 +127,8 @@ export class ChannelCache {
     for (const change of channel.pending) applyChange(channel.messages, change);
     channel.pending = [];
     channel.hydrating = undefined;
+    this.touch(channel.id);
+    this.evictSettled();
   }
 
   private discard(channel: Channel) {
