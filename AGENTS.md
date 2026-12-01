@@ -39,9 +39,9 @@ Staging is the `staging` env (Worker `discord-bot-staging`), with its own Discor
 
 ## Working here
 
-- Work you'll commit happens in its own worktree, and the main checkout stays on `main`. `npm run worktree -- <branch>` makes one at `.worktrees/<branch>` off a fresh `origin/main`, installs dependencies and links the local `.env.*` and `.dev.vars*` files. Name the branch `<n>-<slug>` for issue #n, or `<slug>` without one. Commit there, run `/code-review` against `origin/main`, fix its findings in new commits, then push, open a PR with `Closes #n`, and stop: the user merges.
+- Work you'll commit happens in its own worktree, and the main checkout stays on `main`. `npm run worktree -- <branch>` makes one at `.worktrees/<branch>` off a fresh `origin/main`, installs dependencies and links the local `.env.*` and `.dev.vars*` files. It first removes clean worktrees and branches whose PR merged over a day ago. Name the branch `<n>-<slug>` for issue #n, or `<slug>` without one. Commit there, run `/code-review` against `origin/main`, fix its findings in new commits, then push, open a PR (with `Closes #n` for an issue), and stop: the user merges.
 - Verify with `npm run check` and `npm test`; while iterating, `npm run typecheck` and `npx vp test run <file>`.
-- Commit messages are one lowercase line: aim for 50 characters, 72 at most, no body. End with `, refs #n` when the work has an issue. The commit-msg hook enforces all but the ref.
+- Commit messages are one line starting lowercase: aim for 50 characters, 72 at most, no body. End with `, refs #n` when the work has an issue. The commit-msg hook enforces all but the ref.
 - Write code without comments: carry the why in names and test names. Record a decision in `docs/adr/` only when it passes the bar in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Lint enforces the ban; `lint/comments-baseline.json` only shrinks.
 - Pushing to `main` deploys to Staging. Pushing a `v*` tag on a commit on `main` deploys that Release to Prod. CI verifies the commit first, then runs `npm run deploy -- staging|prod`. Don't create or push tags unless the user asks.
 - Rolling back Prod means running CI on an earlier Release's tag: `gh workflow run ci.yml --ref <tag>`. It works from `v0.2.0` on; see `README.md`. Only roll back when the user asks.
