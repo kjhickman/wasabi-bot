@@ -120,6 +120,7 @@ function textTokens(
   usage:
     | {
         input_tokens: number;
+        input_tokens_details?: { cached_tokens?: number };
         output_tokens: number;
         output_tokens_details: { reasoning_tokens: number };
       }
@@ -127,6 +128,7 @@ function textTokens(
 ): Attributes {
   return {
     inputTokens: usage?.input_tokens,
+    cachedTokens: usage?.input_tokens_details?.cached_tokens,
     outputTokens: usage?.output_tokens,
     reasoningTokens: usage?.output_tokens_details.reasoning_tokens,
   };

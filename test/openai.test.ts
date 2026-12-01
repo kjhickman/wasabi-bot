@@ -69,7 +69,80 @@ describe('respond', () => {
   });
 });
 
+describe('respond with a prompt cache key', () => {
+  it('forwards the key and traces the input tokens the prompt cache served', async () => {
+    answer = () =>
+      Response.json({
+        object: 'response',
+        status: 'completed',
+        output: [
+          { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Hi' }] },
+        ],
+        usage: {
+          input_tokens: 2_000,
+          input_tokens_details: { cached_tokens: 1_920 },
+          output_tokens: 3,
+          output_tokens_details: { reasoning_tokens: 0 },
+        },
+      });
+
+    await openai.respond({ input: 'Hello', prompt_cache_key: 'chat:42' }, { signal });
+
+    expect(sentBody()).toEqual({
+      model: 'gpt-6.1-terra',
+      input: 'Hello',
+      prompt_cache_key: 'chat:42',
+    });
+    expect(spans.map(({ name, attributes }) => ({ name, attributes }))).toEqual([
+      {
+        name: 'openai.response',
+        attributes: {
+          model: 'gpt-6.1-terra',
+          status: 'completed',
+          inputTokens: 2_000,
+          cachedTokens: 1_920,
+          outputTokens: 3,
+          reasoningTokens: 0,
+        },
+      },
+    ]);
+  });
+});
+
 describe('decide', () => {
+  it('traces the input tokens the prompt cache served on a decision', async () => {
+    answer = () =>
+      Response.json({
+        model: 'gpt-6-luna',
+        answers: [{ type: 'choice', name: 'answer', choice: 'yes' }],
+        usage: {
+          input_tokens: 20,
+          input_tokens_details: { cached_tokens: 16 },
+          output_tokens: 1,
+          output_tokens_details: { reasoning_tokens: 0 },
+        },
+      });
+
+    await openai.decide(
+      { input: 'Is the sky blue?', questions: [{ type: 'predicate', instructions: 'Is it?' }] },
+      { signal },
+    );
+
+    expect(spans.map(({ name, attributes }) => ({ name, attributes }))).toEqual([
+      {
+        name: 'openai.decision',
+        attributes: {
+          model: 'gpt-6-luna',
+          status: 'completed',
+          inputTokens: 20,
+          cachedTokens: 16,
+          outputTokens: 1,
+          reasoningTokens: 0,
+        },
+      },
+    ]);
+  });
+
   it('asks the decision model and traces the decision', async () => {
     answer = () =>
       Response.json({
