@@ -8,3 +8,6 @@ updates:
     directory: /voice
     schedule:
       interval: monthly
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
