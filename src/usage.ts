@@ -8,7 +8,6 @@ const LIMITS = {
 
 export type UsageKind = keyof typeof LIMITS;
 
-// A Use is recorded when it's held, so one that is never settled stays counted.
 export interface Use {
   kind: UsageKind;
   // The first call that reaches it with a live signal counts the Use.
@@ -31,8 +30,6 @@ export function createUsage(
   clock: () => number = Date.now,
 ): Usage {
   return {
-    // Nothing here awaits, so the Durable Object can't run another hold between the limit
-    // checks and the insert.
     hold(kind, userId) {
       if (!openai) return { ok: false, refusal: 'not_set_up', reason: NOT_SET_UP };
       const now = clock();

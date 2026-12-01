@@ -1,6 +1,5 @@
 import type { GatewayVoiceState } from 'discord-api-types/v10';
 
-// Discord has no endpoint that lists a voice channel's members, so they're tracked from Gateway events.
 type VoiceState = Pick<GatewayVoiceState, 'user_id' | 'channel_id'>;
 
 export function clearVoiceStates(sql: SqlStorage) {

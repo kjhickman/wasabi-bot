@@ -15,12 +15,10 @@
   ],
   "src/commands/command.ts": [
     "Slash commands only upload files when deferred, since their replies are sent as edits.",
-    "Acknowledges the interaction partway through a command. Chat Replies have nothing to acknowledge.",
-    "Only Commands that declare a Kind can call the model provider."
+    "Acknowledges the interaction partway through a command. Chat Replies have nothing to acknowledge."
   ],
   "src/commands/runner.ts": [
     "A Chat Reply's Use, which covers the Commands it runs of the same Kind.",
-    "Never rejects, and settles the Command's Use, so every admitted Command must be run.",
     "Makes every refusal before anything is acknowledged.",
     "A Command stopped by its signal, like when Discord refuses \"thinking\", didn't crash.",
     "Whoever holds the covering Use settles it."
@@ -30,8 +28,7 @@
     "A body that can't be read shouldn't hide the status."
   ],
   "src/env.ts": [
-    "The deploy sets this: a Release's tag in Prod, the commit's short SHA in Staging.",
-    "Only the OpenAI module reads the model provider's key, so Commands get the rest."
+    "The deploy sets this: a Release's tag in Prod, the commit's short SHA in Staging."
   ],
   "src/gateway/connection.ts": [
     "Closing with 1000 ends the Discord session; any other code keeps it resumable."
@@ -42,12 +39,8 @@
     "Lifecycles saved before `enabled` was renamed `started` still say `enabled`.",
     "Lifecycles saved before the time limit existed have no `stopAt`; a Started one gets one now.",
     "Sessions saved before they held the bot user can't tell chat who the bot is.",
-    "Socket events aren't requests, so their spans would belong to whichever request this",
-    "object is running and get cut off when it ends. Commands and chat come back in through",
-    "this method instead, each as its own request.",
     "An object left under an old name keeps waking on its alarm and would open a",
     "second Gateway connection, so it erases itself instead.",
-    "Alarms stop retrying after six failures, so re-arm here instead of letting the loop die.",
     "When a Gateway started now would stop itself. Only Staging's has a time limit."
   ],
   "src/gateway/events.ts": [
@@ -63,9 +56,6 @@
     "Stopping the Command before it learns Discord refused \"thinking\" keeps the refusal from",
     "being logged as a crash."
   ],
-  "src/gateway/voice-states.ts": [
-    "Discord has no endpoint that lists a voice channel's members, so they're tracked from Gateway events."
-  ],
   "src/log.ts": ["Workers Logs indexes the fields of a logged object, so each log is one object."],
   "src/openai.ts": [
     "The only way to reach the model provider. It picks the model for each operation.",
@@ -75,7 +65,6 @@
   "src/radio/player.ts": [
     "Radios that were playing before the rename saved this as `session`.",
     "A deploy restarts the Durable Object but leaves its container running.",
-    "Alarms stop retrying after six failures, so re-arm here instead of letting the loop die.",
     "Plays that arrive together share one start, since a second start() would throw.",
     "Intercepts last until the container stops, so each new container gets its own.",
     "Takes the guild rather than reading what's playing, since a failed start may have joined",
@@ -90,11 +79,8 @@
     "`seen` starts a fresh Gateway session, and Discord replays events only on a resume."
   ],
   "src/usage.ts": [
-    "A Use is recorded when it's held, so one that is never settled stays counted.",
     "The first call that reaches it with a live signal counts the Use.",
-    "Refunds the Use if its client was never called, then closes the client.",
-    "Nothing here awaits, so the Durable Object can't run another hold between the limit",
-    "checks and the insert."
+    "Refunds the Use if its client was never called, then closes the client."
   ],
   "test/chat.test.ts": ["Holds Uses until the limit refuses, so it leaves none."],
   "test/fixtures/gateway-worker.ts": [
@@ -117,9 +103,6 @@
   "test/usage.test.ts": ["Seen from just before the prune, the Uses it deleted would still count."],
   "voice/server.ts": [
     "The Durable Object that started this container answers requests to this host.",
-    "Only network protocols, since the stream URL comes from users. Radio streams drop now and",
-    "then, so ffmpeg reconnects, even when the server ends the stream, before giving up.",
-    "Discord voice takes 48 kHz stereo Opus, which @discordjs/voice reads from Ogg without re-encoding.",
     "Being moved reconnects within a few seconds. Anything else that disconnects stops the radio."
   ]
 }

@@ -19,13 +19,10 @@ const CALLBACK_URL = 'http://player.internal';
 const READY_TIMEOUT_MS = 20_000;
 const AUDIO_TIMEOUT_MS = 15_000;
 const RECONNECT_GRACE_MS = 5_000;
-// Only network protocols, since the stream URL comes from users. Radio streams drop now and
-// then, so ffmpeg reconnects, even when the server ends the stream, before giving up.
 const INPUT_FLAGS =
   '-hide_banner -loglevel error -protocol_whitelist http,https,tcp,tls,crypto -reconnect 1 -reconnect_streamed 1 -reconnect_at_eof 1 -reconnect_delay_max 5'.split(
     ' ',
   );
-// Discord voice takes 48 kHz stereo Opus, which @discordjs/voice reads from Ogg without re-encoding.
 const OUTPUT_FLAGS = '-vn -c:a libopus -b:a 128k -ar 48000 -ac 2 -f ogg pipe:1'.split(' ');
 
 let connection: VoiceConnection | undefined;

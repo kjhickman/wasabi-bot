@@ -23,7 +23,6 @@ export type Admission =
   | {
       ok: true;
       deferred: boolean;
-      // Never rejects, and settles the Command's Use, so every admitted Command must be run.
       run(signal: AbortSignal, acknowledge?: () => Promise<void>): Promise<RunResult>;
     }
   | { ok: false; refusal: 'unknown' | 'not_set_up' | 'limited'; reason: string };

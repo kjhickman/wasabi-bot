@@ -29,7 +29,6 @@ export interface CommandContext {
   guildId?: string | undefined;
   // Acknowledges the interaction partway through a command. Chat Replies have nothing to acknowledge.
   acknowledge?(): Promise<void>;
-  // Only Commands that declare a Kind can call the model provider.
   openai?: never;
 }
 

@@ -118,9 +118,6 @@ export class DiscordGateway extends DurableObject<Env> {
     return countListeners(this.ctx.storage.sql, guildId, channelId, botId);
   }
 
-  // Socket events aren't requests, so their spans would belong to whichever request this
-  // object is running and get cut off when it ends. Commands and chat come back in through
-  // this method instead, each as its own request.
   async dispatch(packet: GatewayDispatchPayload, bot: APIUser) {
     await handleEvent(packet, this.eventContext(bot));
   }
@@ -164,7 +161,6 @@ export class DiscordGateway extends DurableObject<Env> {
     return this.status();
   }
 
-  // Alarms stop retrying after six failures, so re-arm here instead of letting the loop die.
   override async alarm() {
     try {
       prune(this.ctx.storage.sql);

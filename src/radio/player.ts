@@ -91,7 +91,6 @@ export class RadioPlayer extends DurableObject<Env> {
     );
   }
 
-  // Alarms stop retrying after six failures, so re-arm here instead of letting the loop die.
   override async alarm() {
     try {
       await this.check();
