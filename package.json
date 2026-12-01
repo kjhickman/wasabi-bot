@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "check": "wrangler types --include-env false > /dev/null && vp check && tsrs --noEmit && tsrs --noEmit -p voice",
+    "check": "wrangler types --include-env false > /dev/null && vp check && npm run typecheck",
+    "typecheck": "tsrs --noEmit && tsrs --noEmit -p voice",
     "test": "vp test run",
     "deploy": "sh scripts/deploy.sh",
     "staging": "sh scripts/staging.sh",
