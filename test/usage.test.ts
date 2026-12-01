@@ -150,14 +150,17 @@ describe('settle', () => {
 
 describe('pruneUsage', () => {
   it('deletes Uses older than a day', () => {
+    const justBeforePrune = now - 1;
     clock = now - DAY;
     fill('image', 'kyle', 50);
     clock = now - DAY + 1;
     fill('image', 'sam', 50);
 
+    clock = justBeforePrune;
+    expect(usage.hold('image', 'kyle')).toMatchObject({ ok: false, refusal: 'limited' });
+
     pruneUsage(sql, now);
 
-    clock = now - 1;
     expect(usage.hold('image', 'kyle')).toMatchObject({ ok: true });
     expect(usage.hold('image', 'sam')).toMatchObject({ ok: false, refusal: 'limited' });
   });
