@@ -160,8 +160,10 @@ async function answer(
     { userId: user.id, guildId: interaction.guild_id },
     {
       budgetMs: deadline - Date.now() - CALLBACK_BUDGET_MS,
-      deferredBudgetMs: DEFERRED_BUDGET_MS,
-      defer: () => callback({ type: InteractionResponseType.DeferredChannelMessageWithSource }),
+      defer: {
+        budgetMs: DEFERRED_BUDGET_MS,
+        send: () => callback({ type: InteractionResponseType.DeferredChannelMessageWithSource }),
+      },
     },
   );
   if (run.outcome === 'refused') {

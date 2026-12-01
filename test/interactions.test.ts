@@ -466,25 +466,24 @@ describe('running Slash Commands', () => {
     expect(span('interaction /caption')).toMatchObject({ outcome: 'error' });
   });
 
+  const almostLateSlow = () => ({
+    ...interaction({ user: { id: '200' } }, { name: 'slow' }),
+    id: snowflake(Date.now() - 2_180),
+  });
+
   it('upgrades a dynamically deferred Command past the pre-ack timeout once it acknowledges', async () => {
-    let abortedAfterAck = true;
     const slow: SlashCommand = {
       definition: { name: 'slow', description: 'Slow.', type: ApplicationCommandType.ChatInput },
       async execute(_data, { signal, acknowledge }) {
         await acknowledge?.();
         await new Promise((resolve) => setTimeout(resolve, 150));
-        abortedAfterAck = signal.aborted;
+        signal.throwIfAborted();
         return { content: 'done' };
       },
     };
-    const almostLate = {
-      ...interaction({ user: { id: '200' } }, { name: 'slow' }),
-      id: snowflake(Date.now() - 2_180),
-    };
 
-    await handle(almostLate, usage, { commands: [slow] });
+    await handle(almostLateSlow(), usage, { commands: [slow] });
 
-    expect(abortedAfterAck).toBe(false);
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.DeferredChannelMessageWithSource },
     ]);
@@ -501,12 +500,8 @@ describe('running Slash Commands', () => {
         throw new Error('boom after defer');
       },
     };
-    const almostLate = {
-      ...interaction({ user: { id: '200' } }, { name: 'slow' }),
-      id: snowflake(Date.now() - 2_180),
-    };
 
-    await handle(almostLate, usage, { commands: [slowCrash] });
+    await handle(almostLateSlow(), usage, { commands: [slowCrash] });
 
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

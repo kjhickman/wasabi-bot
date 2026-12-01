@@ -33,18 +33,22 @@ export interface Caller {
   cover?: Use | undefined;
 }
 
+export interface Deferral {
+  budgetMs: number;
+  send(): Promise<boolean>;
+}
+
 export interface RunOptions {
   signal?: AbortSignal;
   budgetMs?: number;
-  deferredBudgetMs?: number;
-  defer?(): Promise<boolean>;
+  defer?: Deferral;
 }
 
 export type RunResult =
   | { outcome: 'ok'; result: CommandResult; deferred: boolean }
   | { outcome: 'command_error'; message: string; deferred: boolean }
   | { outcome: 'refused'; refusal: 'unknown' | 'not_set_up' | 'limited'; reason: string }
-  | { outcome: 'error'; deferred: boolean };
+  | { outcome: 'error' };
 
 export interface Runner {
   readonly commands: readonly SlashCommand[];
@@ -59,13 +63,15 @@ type Execute = (context: CommandContext) => CommandResult | Promise<CommandResul
 type Settle = () => 'counted' | 'refunded' | 'covered';
 
 const UNKNOWN: RunResult = { outcome: 'refused', refusal: 'unknown', reason: 'Unknown command.' };
+const timeoutError = () => new DOMException('Timed out', 'TimeoutError');
+const deferralRefused = () => new Error('Discord did not accept the deferral');
 
 export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet = {}): Runner {
-  const slashCommands = registry.commands ?? defaultCommands;
-  const contextCommands = registry.messageCommands ?? defaultMessageCommands;
+  const { commands: slashCommands = defaultCommands, messageCommands = defaultMessageCommands } =
+    registry;
   const slashByName = new Map(slashCommands.map((command) => [command.definition.name, command]));
   const messageByName = new Map(
-    contextCommands.map((command) => [command.definition.name, command]),
+    messageCommands.map((command) => [command.definition.name, command]),
   );
 
   function executeRun(
@@ -85,47 +91,43 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
         timer = undefined;
         if (ms === undefined) return;
         if (ms <= 0) {
-          controller.abort(new DOMException('Timed out', 'TimeoutError'));
+          controller.abort(timeoutError());
           return;
         }
-        timer = setTimeout(
-          () => controller.abort(new DOMException('Timed out', 'TimeoutError')),
-          ms,
-        );
+        timer = setTimeout(() => controller.abort(timeoutError()), ms);
       };
 
+      const { defer } = options;
       let deferral: Promise<boolean> | undefined;
       const startDefer = () => {
         if (deferral) return deferral;
-        if (controller.signal.aborted) return Promise.resolve(false);
-        arm(options.deferredBudgetMs);
-        deferral = options.defer!().then(
-          (ok) => {
-            if (!ok) controller.abort(new Error('Discord did not accept the deferral'));
-            return ok;
-          },
-          () => {
-            controller.abort(new Error('Discord did not accept the deferral'));
-            return false;
-          },
-        );
+        if (!defer || controller.signal.aborted) return Promise.resolve(false);
+        arm(defer.budgetMs);
+        const fail = () => {
+          controller.abort(deferralRefused());
+          return false;
+        };
+        try {
+          deferral = defer.send().then((ok) => (ok ? true : fail()), fail);
+        } catch {
+          deferral = Promise.resolve(fail());
+        }
         return deferral;
       };
-
-      if (deferred && options.defer) startDefer();
-      else arm(options.budgetMs);
 
       const signal = options.signal
         ? AbortSignal.any([options.signal, controller.signal])
         : controller.signal;
-      const acknowledge = options.defer
+      const acknowledge = defer
         ? async () => {
-            if (!(await startDefer())) throw new Error('Discord did not accept the deferral');
+            if (!(await startDefer())) throw deferralRefused();
           }
         : undefined;
 
-      let result: RunResult;
+      let result: Exclude<RunResult, { outcome: 'refused' }>;
       try {
+        if (deferred && defer) startDefer();
+        else arm(options.budgetMs);
         const context = { env, signal, userId, guildId, ...(acknowledge && { acknowledge }) };
         result = { outcome: 'ok', result: await execute(context), deferred: false };
       } catch (error) {
@@ -136,7 +138,7 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
             const input = 'options' in data ? preview(JSON.stringify(data.options)) : undefined;
             log.error('Command failed', { command, userId, guildId, error, input });
           }
-          result = { outcome: 'error', deferred: false };
+          result = { outcome: 'error' };
         }
       } finally {
         clearTimeout(timer);
@@ -151,7 +153,8 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
 
       if (deferral) {
         const accepted = await deferral;
-        result = accepted ? { ...result, deferred: true } : { outcome: 'error', deferred: true };
+        if (!accepted) result = { outcome: 'error' };
+        else if (result.outcome !== 'error') result = { ...result, deferred: true };
       }
       span.setAttribute('outcome', result.outcome);
       return result;
