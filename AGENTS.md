@@ -22,7 +22,7 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` for setup a
 - `src/radio/`: the `RadioPlayer` Durable Object, the callback its container uses to reach the Gateway, and Radio Browser lookups
 - `voice/`: the radio's container image and its server, which holds the voice connection and streams the station. It has its own `package.json`; `npm install` at the root installs it too.
 - `lint/`: the `wasabi/no-comments` lint rule, and `comments-baseline.json`, the comments it still allows
-- `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI) and `staging.sh` (start, stop or check Staging's Gateway)
+- `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI), `staging.sh` (start, stop or check Staging's Gateway) and `worktree.sh` (make a worktree for new work)
 - `test/`: Vitest tests and fixtures. When writing tests, read `CODING_STANDARDS.md` for the fakes to use and what to assert.
 
 ## Investigating issues
@@ -39,6 +39,7 @@ Staging is the `staging` env (Worker `discord-bot-staging`), with its own Discor
 
 ## Working here
 
+- Work you'll commit happens in its own worktree, and the main checkout stays on `main`. `npm run worktree -- <branch>` makes one at `.worktrees/<branch>` off a fresh `origin/main`, installs dependencies and links the local `.env.*` and `.dev.vars*` files. Name the branch `<n>-<slug>` for issue #n, or `<slug>` without one. Commit there, run `/code-review` against `origin/main`, fix its findings in new commits, then push, open a PR with `Closes #n`, and stop: the user merges.
 - Verify with `npm run check` and `npm test`; while iterating, `npm run typecheck` and `npx vp test run <file>`.
 - Commit messages are one lowercase line: aim for 50 characters, 72 at most, no body. End with `, refs #n` when the work has an issue. The commit-msg hook enforces all but the ref.
 - Write code without comments: carry the why in names and test names. Record a decision in `docs/adr/` only when it passes the bar in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Lint enforces the ban; `lint/comments-baseline.json` only shrinks.

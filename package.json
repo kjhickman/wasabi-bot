@@ -9,6 +9,7 @@
     "test": "vp test run",
     "deploy": "sh scripts/deploy.sh",
     "staging": "sh scripts/staging.sh",
+    "worktree": "sh scripts/worktree.sh",
     "postinstall": "wrangler types --include-env false && npm ci --prefix voice --no-audit --no-fund",
     "prepare": "vp config --no-agent"
   },
