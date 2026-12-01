@@ -276,7 +276,7 @@ describe('RadioPlayer', () => {
       expect(container.running).toBe(false);
     });
 
-    it('keeps watching when a check fails', async () => {
+    it('keeps watching when a check fails, since Cloudflare retries an alarm only six times', async () => {
       gatewayStub.listeners.mockRejectedValue(new Error('Gateway unavailable'));
 
       await player.alarm();

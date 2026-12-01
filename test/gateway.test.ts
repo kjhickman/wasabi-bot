@@ -557,7 +557,7 @@ describe('Gateway in workerd', () => {
     expect((await discordState()).connections).toBe(1);
   }, 15_000);
 
-  it('re-arms the alarm when an alarm check fails', async () => {
+  it('re-arms the alarm when an alarm check fails, since Cloudflare retries it only six times', async () => {
     createRuntime();
     await (await control('start')).text();
     await connected();
