@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 describe('/caption', () => {
-  it('captions the image by URL and re-posts a downloaded copy without pinging anyone', async () => {
+  it('captions the image by URL without pinging anyone, re-posting a downloaded copy since slash command uploads are temporary', async () => {
     respond = () => textResponse('  When the code works on the first try  ');
 
     const response = await run();

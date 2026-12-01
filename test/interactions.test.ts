@@ -200,7 +200,7 @@ describe('counting Uses for Slash Commands', () => {
     expect(span('/conch')).toEqual({ outcome: 'command_error', use: 'refunded' });
   });
 
-  it('edits a deferred Command’s error into its reply and refunds it', async () => {
+  it('edits a deferred Command’s error into its public reply, since deferring fixed its visibility, and refunds it', async () => {
     await handle(interaction({ user: { id: '200' } }, { name: 'caption' }));
 
     expect(callbacks()).toEqual([

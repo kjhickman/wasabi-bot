@@ -297,7 +297,7 @@ describe('replyToMessage', () => {
     ]);
   });
 
-  it('sends a command’s result as the reply, without asking the model again, when the model says to', async () => {
+  it('sends a command’s result as the reply when the model says to, without asking the model again or typing after it', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.9);
     let typing = 0;
     let typed = 0;

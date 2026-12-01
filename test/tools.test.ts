@@ -272,7 +272,7 @@ describe('runCommandTool', () => {
       'Error: Give me at least 2 options to choose from.',
     ],
     [
-      'text longer than Discord allows',
+      'text longer than Discord allows, which the model provider’s strict schemas don’t enforce',
       'choose',
       JSON.stringify({ ...chooseArgs, option1: 'a'.repeat(101) }),
       'Error: option1 must be 1 to 100 characters long.',
