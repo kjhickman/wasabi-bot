@@ -16,10 +16,11 @@ import {
   snowflakeTime,
 } from '../discord.ts';
 import type { Runner } from '../commands/runner.ts';
-import { compareSnowflakes, type ChannelCache } from '../gateway/channel-cache.ts';
+import type { ChannelCache } from '../gateway/channel-cache.ts';
 import { log, preview } from '../log.ts';
 import type { ResponseInputItem, Tool } from '../openai.ts';
 import type { Usage } from '../usage.ts';
+import { promptWindow } from './window.ts';
 
 const HISTORY_LIMIT = 50;
 const MAX_TOOL_ROUNDS = 3;
@@ -131,7 +132,13 @@ async function reply(
     };
     const recentHistory = async () => {
       const cached = await channelCache.load(message.channel_id, message, fetchRecent);
-      return earlierThan(cached, message.id).slice(-(HISTORY_LIMIT - 1));
+      const { history, anchorId } = promptWindow(
+        cached,
+        message,
+        channelCache.anchorOf(message.channel_id),
+      );
+      channelCache.setAnchor(message.channel_id, anchorId);
+      return history;
     };
     let history = await recentHistory();
     const own = firstImage([message, message.referenced_message]);
@@ -239,10 +246,6 @@ async function generate(messages: Message[], conversation: Conversation) {
     input.push(...toolCalls, ...outputs);
   }
   throw new Error('OpenAI kept calling tools');
-}
-
-function earlierThan(messages: APIMessage[], id: string) {
-  return messages.filter((earlier) => compareSnowflakes(earlier.id, id) < 0);
 }
 
 function firstImage(sources: (Pick<APIMessage, 'attachments'> | null | undefined)[]) {

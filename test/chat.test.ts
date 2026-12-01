@@ -1,7 +1,9 @@
 import {
   ApplicationCommandType,
+  GatewayDispatchEvents,
   MessageFlags,
   type APIUser,
+  type GatewayDispatchPayload,
   type GatewayMessageCreateDispatchData,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -105,6 +107,13 @@ function sentReply() {
 function options(extra: Partial<ChatOptions> = {}): ChatOptions {
   const using = extra.usage ?? usage;
   return { bot, token, usage: using, runner: createRunner(env, using), channelCache, ...extra };
+}
+
+function createdPacket(message: object) {
+  return {
+    t: GatewayDispatchEvents.MessageCreate,
+    d: message,
+  } as unknown as GatewayDispatchPayload;
 }
 
 function postedReply(path: string, init: RequestInit) {
@@ -895,6 +904,88 @@ describe('prompt_cache_key on Chat Replies', () => {
     expect(second).toBe(first);
     expect(other).not.toBe(first);
     expect(otherAgain).toBe(other);
+  });
+});
+
+describe('the history window of a cached channel', () => {
+  let clock: number;
+
+  const note = (id: number, content: string) => ({
+    id: String(id),
+    channel_id: '42',
+    author: sam,
+    content,
+    mentions: [],
+    attachments: [],
+  });
+
+  const hear = (content: string) => channelCache.apply(createdPacket(note(++clock, content)));
+
+  const ask = async (content: string) => {
+    const trigger = { ...mention, id: String(++clock), content: `<@${BOT_ID}> ${content}` };
+    channelCache.apply(createdPacket(trigger));
+    nextReplyId = ++clock;
+    await replyToMessage(trigger as GatewayMessageCreateDispatchData, options());
+  };
+
+  const inputs = () => requests().map((request) => request.input);
+
+  beforeEach(() => {
+    clock = 49;
+    historyResponse = Response.json(
+      Array.from({ length: 49 }, (_, i) => note(i + 1, `note ${i + 1}`)),
+    );
+  });
+
+  it('keeps the same starting message while the history grows from 50 to 70 messages', async () => {
+    for (let turn = 0; turn < 11; turn++) await ask('what next?');
+
+    const prompts = inputs();
+    expect(prompts.map((input) => input.length)).toEqual([
+      50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70,
+    ]);
+    expect(prompts.map((input) => input[0])).toEqual(
+      Array(11).fill({ role: 'user', content: 'sam: note 1' }),
+    );
+    prompts.slice(1).forEach((input, i) => {
+      expect(JSON.stringify(input.slice(0, prompts[i]!.length))).toBe(JSON.stringify(prompts[i]));
+    });
+  });
+
+  it('moves the starting message forward in one jump back to 50 once the history would pass 70, then holds it for about 20 messages', async () => {
+    for (let turn = 0; turn < 22; turn++) await ask('what next?');
+
+    const prompts = inputs();
+    expect(prompts.map((input) => input.length)).toEqual([
+      50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70,
+    ]);
+    expect(prompts.map((input) => input[0])).toEqual([
+      ...Array(11).fill({ role: 'user', content: 'sam: note 1' }),
+      ...Array(11).fill({ role: 'user', content: 'sam: note 23' }),
+    ]);
+  });
+
+  it('chooses a new starting message when the cache has dropped the one it was anchored to', async () => {
+    await ask('first');
+    for (let i = 0; i < 100; i++) hear(`chatter ${i}`);
+    await ask('again');
+
+    const again = inputs()[1]!;
+    expect(again).toHaveLength(50);
+    expect(again[0]).toEqual({ role: 'user', content: 'sam: chatter 51' });
+  });
+
+  it('starts the window again from freshly read history once the channel cache is cleared', async () => {
+    await ask('first');
+    channelCache.clear();
+    historyResponse = Response.json(
+      Array.from({ length: 50 }, (_, i) => note(i + 1, `note ${i + 1}`)),
+    );
+    await ask('second');
+
+    const second = inputs()[1]!;
+    expect(second).toHaveLength(50);
+    expect(second[0]).toEqual({ role: 'user', content: 'sam: note 2' });
   });
 });
 

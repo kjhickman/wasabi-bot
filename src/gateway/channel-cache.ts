@@ -20,6 +20,7 @@ interface Channel {
   messages: APIMessage[];
   pending: Change[];
   hydrating: Promise<void> | undefined;
+  anchorId: string | undefined;
 }
 
 export function compareSnowflakes(a: string, b: string) {
@@ -60,6 +61,15 @@ export class ChannelCache {
     this.channels.delete(channelId);
   }
 
+  anchorOf(channelId: string) {
+    return this.channels.get(channelId)?.anchorId;
+  }
+
+  setAnchor(channelId: string, anchorId: string | undefined) {
+    const channel = this.channels.get(channelId);
+    if (channel) channel.anchorId = anchorId;
+  }
+
   clear() {
     this.channels.clear();
   }
@@ -81,7 +91,13 @@ export class ChannelCache {
   }
 
   private async hydrate(channelId: string, anchor: APIMessage, fetchRecent: Fetch) {
-    const channel: Channel = { id: channelId, messages: [], pending: [], hydrating: undefined };
+    const channel: Channel = {
+      id: channelId,
+      messages: [],
+      pending: [],
+      hydrating: undefined,
+      anchorId: undefined,
+    };
     this.channels.set(channelId, channel);
     while (this.channels.size > CACHED_CHANNELS) {
       this.channels.delete(this.channels.keys().next().value!);
