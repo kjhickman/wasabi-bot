@@ -223,52 +223,6 @@ export class Radio extends DurableObject<Env> {
   }
 }
 
-export class RadioPlayer extends DurableObject<Env> {
-  private stopping: Promise<boolean> | undefined;
-
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    if (ctx.container?.running) {
-      const stopOnExit = () => (this.stopping ? undefined : this.tryStop());
-      this.ctx.waitUntil(ctx.container.monitor().then(stopOnExit, stopOnExit));
-    }
-  }
-
-  stop() {
-    this.stopping ??= this.windDown().finally(() => {
-      this.stopping = undefined;
-    });
-    return this.stopping;
-  }
-
-  override alarm() {
-    return this.tryStop();
-  }
-
-  private async tryStop() {
-    try {
-      await this.stop();
-    } catch (error) {
-      log.error('RadioPlayer shutdown failed', { guildId: this.playing?.guildId, error });
-      if (this.playing) await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
-    }
-  }
-
-  private async windDown() {
-    const playing = this.playing;
-    const container = this.ctx.container;
-    if (container?.running) await container.destroy();
-    if (playing) await leaveVoice(this.env, playing.guildId);
-    this.ctx.storage.kv.delete('playing');
-    await this.ctx.storage.deleteAlarm();
-    return playing !== null;
-  }
-
-  private get playing() {
-    return this.ctx.storage.kv.get<Playing>('playing') ?? null;
-  }
-}
-
 export class RadioCallback extends WorkerEntrypoint<Env, { guildId: string }> {
   override async fetch(request: Request) {
     if (request.method !== 'POST' || new URL(request.url).pathname !== '/gateway') {

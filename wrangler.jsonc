@@ -21,14 +21,13 @@
     },
     "RadioPlayer": {
       "type": "durable-object",
-      "storage": "sqlite",
+      "state": "deleted",
     },
   },
   "durable_objects": {
     "bindings": [
       { "name": "DISCORD_GATEWAY", "class_name": "DiscordGateway" },
       { "name": "RADIO", "class_name": "Radio" },
-      { "name": "RADIO_PLAYER", "class_name": "RadioPlayer" },
     ],
   },
   "containers": [
@@ -39,12 +38,6 @@
       "images": {
         "radio": { "dockerfile": "./voice/Dockerfile" },
       },
-    },
-    {
-      "class_name": "RadioPlayer",
-      "image": "./voice/Dockerfile",
-      "instance_type": "standard-1",
-      "max_instances": 5,
     },
   ],
   "vars": {
@@ -58,7 +51,6 @@
         "bindings": [
           { "name": "DISCORD_GATEWAY", "class_name": "DiscordGateway" },
           { "name": "RADIO", "class_name": "Radio" },
-          { "name": "RADIO_PLAYER", "class_name": "RadioPlayer" },
         ],
         "code_update_strategy": { "mode": "immediate" },
       },
@@ -70,12 +62,6 @@
           "images": {
             "radio": { "dockerfile": "./voice/Dockerfile" },
           },
-        },
-        {
-          "class_name": "RadioPlayer",
-          "image": "./voice/Dockerfile",
-          "instance_type": "standard-1",
-          "max_instances": 5,
         },
       ],
       "vars": {
@@ -92,7 +78,6 @@
         "bindings": [
           { "name": "DISCORD_GATEWAY", "class_name": "DiscordGateway" },
           { "name": "RADIO", "class_name": "Radio" },
-          { "name": "RADIO_PLAYER", "class_name": "RadioPlayer" },
         ],
         "code_update_strategy": { "mode": "immediate" },
       },
@@ -104,12 +89,6 @@
           "images": {
             "radio": { "dockerfile": "./voice/Dockerfile" },
           },
-        },
-        {
-          "class_name": "RadioPlayer",
-          "image": "./voice/Dockerfile",
-          "instance_type": "standard-1",
-          "max_instances": 5,
         },
       ],
       "vars": {

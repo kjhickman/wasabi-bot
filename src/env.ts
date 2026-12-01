@@ -1,11 +1,10 @@
 import type { DiscordGateway } from './gateway/durable-object.ts';
 import { cachedVoiceChannel } from './gateway/voice-states.ts';
-import type { Radio, RadioPlayer } from './radio/player.ts';
+import type { Radio } from './radio/player.ts';
 
 export interface Env {
   DISCORD_GATEWAY: DurableObjectNamespace<DiscordGateway>;
   RADIO: DurableObjectNamespace<Radio>;
-  RADIO_PLAYER: DurableObjectNamespace<RadioPlayer>;
   GATEWAY_MODE: 'dev' | 'staging' | 'prod';
   VERSION?: string;
   DISCORD_BOT_TOKEN?: string;

@@ -53,13 +53,9 @@ export const radio = {
       throw new CommandError('Use /radio in a server.');
     }
     const guildRadio = env.RADIO.getByName(guildId);
-    const radioPlayer = env.RADIO_PLAYER.getByName(guildId);
     if (subcommand.name === 'stop') {
-      const stoppedRadioPlayer = await radioPlayer.stop();
       const stopped = await guildRadio.stop();
-      return {
-        content: stopped || stoppedRadioPlayer ? 'Stopped the radio.' : "The radio isn't playing.",
-      };
+      return { content: stopped ? 'Stopped the radio.' : "The radio isn't playing." };
     }
 
     const input = subcommandOptions(data.options).find((option) => option.name === 'station');
@@ -68,9 +64,7 @@ export const radio = {
       findStation(String(input?.value ?? '').trim(), signal),
     ]);
     const acknowledging = acknowledge?.();
-    const probing = Promise.all([guildRadio.isPlaying(), radioPlayer.stop()]).then(
-      ([wasPlaying]) => wasPlaying,
-    );
+    const probing = guildRadio.isPlaying();
     const starting = probing.then(() => guildRadio.play(guildId, channelId, station));
     const stopIfStarted = async () => {
       if (await probing) return;

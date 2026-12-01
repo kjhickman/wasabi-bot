@@ -19,7 +19,7 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` for setup a
 - `src/gateway/`: the Durable Object lifecycle, the WebSocket connection, and interaction handling
 - `src/chat/`: replies to mentions and DMs using OpenAI, with slash commands available as tools
 - `src/commands/`: slash and message commands, registered in `index.ts` and run by `runner.ts`, which charges their Uses
-- `src/radio/`: the `Radio` Durable Object (and `RadioPlayer` while any cutover Radios wind down), the callback its container uses to reach the Gateway, and Radio Browser lookups
+- `src/radio/`: the `Radio` Durable Object, the callback its container uses to reach the Gateway, and Radio Browser lookups
 - `voice/`: the radio's container image and its server, which holds the voice connection and streams the station. It has its own `package.json`; `npm install` at the root installs it too.
 - `lint/`: the `wasabi/no-comments` lint rule, and `comments-baseline.json`, the comments it still allows
 - `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI), `staging.sh` (start, stop or check Staging's Gateway) and `worktree.sh` (make a worktree for new work)

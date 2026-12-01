@@ -87,7 +87,6 @@ export function createRuntime(mode: Env['GATEWAY_MODE'] = 'dev') {
           env: {
             DISCORD_GATEWAY: { type: 'durable-object', worker: 'bot', exportName: 'TestGateway' },
             RADIO: { type: 'durable-object', worker: 'bot', exportName: 'FakeRadio' },
-            RADIO_PLAYER: { type: 'durable-object', worker: 'bot', exportName: 'FakeRadio' },
             GATEWAY_MODE: { type: 'json', value: mode },
             GATEWAY_CONTROL_TOKEN: { type: 'json', value: 'control-token' },
             DISCORD_BOT_TOKEN: { type: 'json', value: 'MTAw.bot-token' },

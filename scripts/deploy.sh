@@ -60,16 +60,11 @@ fetch(`https://${host}/v2/${account_id}/${repo}/manifests/${tag}`, {
 CLOUDFLARE_ENV="$env" vp build
 node -e '
 const fs = require("node:fs");
-const [file, tagImage, digestImage] = process.argv.slice(1);
+const [file, digestImage] = process.argv.slice(1);
 const config = JSON.parse(fs.readFileSync(file, "utf8"));
 const radio = config.containers.find((container) => container.class_name === "Radio");
 radio.images.radio = { image: digestImage };
-const radioPlayer = config.containers.find((container) => container.class_name === "RadioPlayer");
-if (radioPlayer) {
-  radioPlayer.image = tagImage;
-  delete radioPlayer.image_build_context;
-}
 fs.writeFileSync(file, JSON.stringify(config));
-' dist/discord_bot/wrangler.json "registry.cloudflare.com/$radio_image" "$radio_digest"
+' dist/discord_bot/wrangler.json "$radio_digest"
 wrangler deploy --secrets-file ".dev.vars.$env" \
   --tag "$version" --message "$message" --var "VERSION:$version"

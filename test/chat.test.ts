@@ -114,14 +114,11 @@ function createdPacket(message: object) {
   } as unknown as GatewayDispatchPayload;
 }
 
-function radioCommandEnv(guildRadio: object, radioPlayerStop = vi.fn().mockResolvedValue(false)) {
+function radioCommandEnv(guildRadio: object) {
   return commandEnv(
     {
       DISCORD_BOT_TOKEN: token,
       RADIO: { getByName: (name: string) => (name === '1' ? guildRadio : undefined) },
-      RADIO_PLAYER: {
-        getByName: (name: string) => (name === '1' ? { stop: radioPlayerStop } : undefined),
-      },
     } as unknown as Env,
     sql,
   );
@@ -442,8 +439,7 @@ describe('replyToMessage', () => {
     const streamUrl = 'http://stream.example.com/rock.mp3';
     const play = vi.fn().mockResolvedValue(undefined);
     const isPlaying = vi.fn().mockResolvedValue(false);
-    const radioPlayerStop = vi.fn().mockResolvedValue(false);
-    const radioEnv = radioCommandEnv({ play, isPlaying }, radioPlayerStop);
+    const radioEnv = radioCommandEnv({ play, isPlaying });
     const otherwise = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) => {
       const url = new URL(String(input));
@@ -475,14 +471,10 @@ describe('replyToMessage', () => {
     expect(JSON.parse(searchResult)).toEqual([
       expect.objectContaining({ id: rock.stationuuid, name: 'Classic Rock 109', votes: 5_000 }),
     ]);
-    expect(radioPlayerStop).toHaveBeenCalledOnce();
     expect(play).toHaveBeenCalledExactlyOnceWith('1', '400', {
       name: 'Classic Rock 109',
       url: streamUrl,
     });
-    expect(radioPlayerStop.mock.invocationCallOrder[0]).toBeLessThan(
-      play.mock.invocationCallOrder[0]!,
-    );
     expect(sentReply().content).toBe('Cranking up Classic Rock 109!\n-# used /radio play');
   });
 

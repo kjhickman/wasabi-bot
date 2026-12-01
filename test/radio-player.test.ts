@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { Env } from '../src/env.ts';
-import { Radio, RadioCallback, RadioPlayer } from '../src/radio/player.ts';
+import { Radio, RadioCallback } from '../src/radio/player.ts';
 
 vi.mock('cloudflare:workers', async (importOriginal) => {
   class Base {
@@ -89,10 +89,6 @@ function durableObjectState() {
 
 function createRadio() {
   return new Radio(durableObjectState(), env);
-}
-
-function createRadioPlayer() {
-  return new RadioPlayer(durableObjectState(), env);
 }
 
 async function settle() {
@@ -360,85 +356,6 @@ describe('Radio', () => {
       expect(alarm).toBeNull();
       expect(kv.get('playing')).toBeUndefined();
     });
-  });
-});
-
-describe('RadioPlayer', () => {
-  it('destroys its container, leaves the voice channel, and clears its alarm when the alarm fires while playing', async () => {
-    container.start();
-    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
-    alarm = Date.now();
-    const radioPlayer = createRadioPlayer();
-
-    await radioPlayer.alarm();
-    await settle();
-
-    expect(container.destroy).toHaveBeenCalledOnce();
-    expect(container.running).toBe(false);
-    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
-    expect(alarm).toBeNull();
-    expect(kv.get('playing')).toBeUndefined();
-  });
-
-  it('never starts a container', async () => {
-    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
-    alarm = Date.now();
-    const radioPlayer = createRadioPlayer();
-    container.start.mockClear();
-
-    await radioPlayer.alarm();
-    await radioPlayer.stop();
-
-    expect(container.start).not.toHaveBeenCalled();
-    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
-    expect(alarm).toBeNull();
-  });
-
-  it('stops cleanly when stop() is called while playing', async () => {
-    container.start();
-    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
-    alarm = Date.now() + 30_000;
-    const radioPlayer = createRadioPlayer();
-
-    expect(await radioPlayer.stop()).toBe(true);
-    await settle();
-
-    expect(container.destroy).toHaveBeenCalledOnce();
-    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
-    expect(alarm).toBeNull();
-    expect(console.error).not.toHaveBeenCalled();
-    expect(await radioPlayer.stop()).toBe(false);
-  });
-
-  it('leaves the channel when its container exits on its own during cutover', async () => {
-    container.start();
-    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
-    alarm = Date.now() + 30_000;
-    createRadioPlayer();
-
-    container.crash();
-    await settle();
-
-    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
-    expect(alarm).toBeNull();
-    expect(kv.get('playing')).toBeUndefined();
-    expect(console.error).not.toHaveBeenCalled();
-  });
-
-  it('retries its alarm if the Started Gateway is disconnected when winding down', async () => {
-    container.start();
-    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
-    alarm = Date.now();
-    gatewayStub.updateVoiceState.mockResolvedValue(false);
-    gatewayStub.status.mockResolvedValue({ started: true });
-    const radioPlayer = createRadioPlayer();
-
-    await radioPlayer.alarm();
-    await settle();
-
-    expect(container.running).toBe(false);
-    expect(alarm).toBe(Date.now() + 30_000);
-    expect(kv.get('playing')).toBeDefined();
   });
 });
 
