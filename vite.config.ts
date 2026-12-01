@@ -35,7 +35,9 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: ['worker-configuration.d.ts'],
+    jsPlugins: ['./lint/no-comments.ts'],
     rules: {
+      'wasabi/no-comments': 'error',
       'no-restricted-imports': [
         'error',
         {
