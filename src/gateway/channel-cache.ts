@@ -30,12 +30,12 @@ export function compareSnowflakes(a: string, b: string) {
 export class ChannelCache {
   private readonly channels = new Map<string, Channel>();
 
-  async load(channelId: string, anchor: APIMessage, fetchRecent: Fetch): Promise<APIMessage[]> {
+  async load(channelId: string, trigger: APIMessage, fetchRecent: Fetch): Promise<APIMessage[]> {
     const channel = this.touch(channelId);
-    if (!channel) return this.hydrate(channelId, anchor, fetchRecent);
+    if (!channel) return this.hydrate(channelId, trigger, fetchRecent);
     if (channel.hydrating) {
       await channel.hydrating.catch(() => undefined);
-      return this.load(channelId, anchor, fetchRecent);
+      return this.load(channelId, trigger, fetchRecent);
     }
     return channel.messages.slice();
   }
@@ -61,11 +61,11 @@ export class ChannelCache {
     this.channels.delete(channelId);
   }
 
-  anchorOf(channelId: string) {
+  anchorIdOf(channelId: string) {
     return this.channels.get(channelId)?.anchorId;
   }
 
-  setAnchor(channelId: string, anchorId: string | undefined) {
+  setAnchorId(channelId: string, anchorId: string | undefined) {
     const channel = this.channels.get(channelId);
     if (channel) channel.anchorId = anchorId;
   }
@@ -90,7 +90,7 @@ export class ChannelCache {
     return channel;
   }
 
-  private async hydrate(channelId: string, anchor: APIMessage, fetchRecent: Fetch) {
+  private async hydrate(channelId: string, trigger: APIMessage, fetchRecent: Fetch) {
     const channel: Channel = {
       id: channelId,
       messages: [],
@@ -99,7 +99,7 @@ export class ChannelCache {
       anchorId: undefined,
     };
     this.channels.set(channelId, channel);
-    channel.hydrating = this.fill(channel, anchor, fetchRecent);
+    channel.hydrating = this.fill(channel, trigger, fetchRecent);
     await channel.hydrating;
     return channel.messages.slice();
   }
@@ -111,7 +111,7 @@ export class ChannelCache {
     }
   }
 
-  private async fill(channel: Channel, anchor: APIMessage, fetchRecent: Fetch) {
+  private async fill(channel: Channel, trigger: APIMessage, fetchRecent: Fetch) {
     let fetched: APIMessage[] | undefined;
     try {
       fetched = await fetchRecent();
@@ -123,7 +123,7 @@ export class ChannelCache {
       this.discard(channel);
       return;
     }
-    for (const message of [...fetched, anchor]) insert(channel.messages, message);
+    for (const message of [...fetched, trigger]) insert(channel.messages, message);
     for (const change of channel.pending) applyChange(channel.messages, change);
     channel.pending = [];
     channel.hydrating = undefined;

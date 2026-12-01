@@ -135,9 +135,9 @@ async function reply(
       const { history, anchorId } = promptWindow(
         cached,
         message,
-        channelCache.anchorOf(message.channel_id),
+        channelCache.anchorIdOf(message.channel_id),
       );
-      channelCache.setAnchor(message.channel_id, anchorId);
+      channelCache.setAnchorId(message.channel_id, anchorId);
       return history;
     };
     let history = await recentHistory();
