@@ -18,8 +18,7 @@ const REQUEST_TIMEOUT_MS = 5_000;
 const PLAY_TIMEOUT_MS = 60_000;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1_000;
 const MAX_PLAY_MS = 12 * 60 * 60 * 1_000;
-const START_FAILED =
-  "The radio couldn't start. If the bot was just updated, try again in a minute.";
+const START_FAILED = "The radio couldn't start. Try again in a minute.";
 const PLAY_FAILED = "The radio couldn't play that station.";
 
 export interface Station {
@@ -33,8 +32,21 @@ interface Playing {
   startedAt: number;
 }
 
-export class RadioPlayer extends DurableObject<Env> {
+async function leaveVoice(env: Env, guildId: string) {
+  const sent = await gateway(env).updateVoiceState({
+    guild_id: guildId,
+    channel_id: null,
+    self_mute: false,
+    self_deaf: false,
+  });
+  if (!sent && (await gateway(env).status()).started) {
+    throw new Error('Gateway is not connected.');
+  }
+}
+
+export class Radio extends DurableObject<Env> {
   private booting: Promise<void> | undefined;
+  private intentionalStop = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -46,7 +58,7 @@ export class RadioPlayer extends DurableObject<Env> {
       await this.boot(guildId);
     } catch (error) {
       log.error('Radio container failed to start', { guildId, error });
-      await this.shutDown(guildId);
+      await this.shutDown(guildId).catch(() => {});
       return START_FAILED;
     }
     const response = await this.request(
@@ -59,7 +71,10 @@ export class RadioPlayer extends DurableObject<Env> {
     });
     const reason = response?.ok ? (await response.json<{ error?: string }>()).error : PLAY_FAILED;
     if (reason) {
-      await this.shutDown(guildId);
+      await this.shutDown(guildId).catch(async () => {
+        this.save({ guildId, channelId, startedAt: this.playing?.startedAt ?? Date.now() });
+        await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
+      });
       return reason;
     }
     this.save({ guildId, channelId, startedAt: this.playing?.startedAt ?? Date.now() });
@@ -126,11 +141,14 @@ export class RadioPlayer extends DurableObject<Env> {
 
   private async launch(guildId: string) {
     const container = this.ctx.container!;
+    const image = container.images['radio'];
+    if (!image) throw new Error('Radio container image is not configured.');
+    this.intentionalStop = false;
     await container.interceptOutboundHttp(
       CALLBACK_HOST,
       this.ctx.exports.RadioCallback({ props: { guildId } }),
     );
-    container.start({ enableInternet: true });
+    container.start({ image, instance: 'standard-1', enableInternet: true });
     await this.watch();
     const deadline = Date.now() + START_TIMEOUT_MS;
     while (
@@ -147,11 +165,12 @@ export class RadioPlayer extends DurableObject<Env> {
   }
 
   private async shutDown(guildId: string | undefined) {
-    this.ctx.storage.kv.delete('playing');
-    await this.ctx.storage.deleteAlarm();
+    this.intentionalStop = true;
     const container = this.ctx.container!;
     if (container.running) await container.destroy();
-    if (guildId) await this.leaveVoice(guildId);
+    if (guildId) await leaveVoice(this.env, guildId);
+    this.ctx.storage.kv.delete('playing');
+    await this.ctx.storage.deleteAlarm();
   }
 
   private async watch() {
@@ -167,17 +186,11 @@ export class RadioPlayer extends DurableObject<Env> {
 
   private async containerExited(reason: unknown) {
     const playing = this.playing;
-    if (!playing) return;
+    if (!playing || this.intentionalStop) return;
     log.error('Radio container stopped unexpectedly', { guildId: playing.guildId, error: reason });
-    await this.shutDown(playing.guildId);
-  }
-
-  private async leaveVoice(guildId: string) {
-    await gateway(this.env).updateVoiceState({
-      guild_id: guildId,
-      channel_id: null,
-      self_mute: false,
-      self_deaf: false,
+    await this.shutDown(playing.guildId).catch(async (error: unknown) => {
+      log.error('Radio cleanup after exit failed', { guildId: playing.guildId, error });
+      if (this.playing) await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
     });
   }
 
@@ -198,6 +211,55 @@ export class RadioPlayer extends DurableObject<Env> {
 
   private save(playing: Playing) {
     this.ctx.storage.kv.put('playing', playing);
+  }
+}
+
+export class RadioPlayer extends DurableObject<Env> {
+  private stopping: Promise<boolean> | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    if (ctx.container?.running) {
+      const stopOnExit = () => {
+        if (this.stopping) return undefined;
+        return this.stop().catch((error: unknown) => {
+          log.error('RadioPlayer shutdown failed', { guildId: this.playing?.guildId, error });
+          if (this.playing) return this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
+          return undefined;
+        });
+      };
+      this.ctx.waitUntil(ctx.container.monitor().then(stopOnExit, stopOnExit));
+    }
+  }
+
+  stop() {
+    this.stopping ??= this.windDown().finally(() => {
+      this.stopping = undefined;
+    });
+    return this.stopping;
+  }
+
+  override async alarm() {
+    try {
+      await this.stop();
+    } catch (error) {
+      log.error('RadioPlayer shutdown failed', { guildId: this.playing?.guildId, error });
+      if (this.playing) await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
+    }
+  }
+
+  private async windDown() {
+    const playing = this.playing;
+    const container = this.ctx.container;
+    if (container?.running) await container.destroy();
+    if (playing) await leaveVoice(this.env, playing.guildId);
+    this.ctx.storage.kv.delete('playing');
+    await this.ctx.storage.deleteAlarm();
+    return playing !== null;
+  }
+
+  private get playing() {
+    return this.ctx.storage.kv.get<Playing>('playing') ?? null;
   }
 }
 

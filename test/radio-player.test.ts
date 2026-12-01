@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { Env } from '../src/env.ts';
-import { RadioCallback, RadioPlayer } from '../src/radio/player.ts';
+import { Radio, RadioCallback, RadioPlayer } from '../src/radio/player.ts';
 
 vi.mock('cloudflare:workers', async (importOriginal) => {
   class Base {
@@ -15,11 +15,13 @@ vi.mock('cloudflare:workers', async (importOriginal) => {
 });
 
 const STATION = { name: '101 SMOOTH JAZZ', url: 'http://jking.cdnstream1.com/b22139_128mp3' };
+const RADIO_IMAGE = 'registry.cloudflare.com/account/radio-player@sha256:abc123';
 const LEAVE = { guild_id: '300', channel_id: null, self_mute: false, self_deaf: false };
 const KILLED = new Error('Container exited with unexpected exit code: 137');
 
 class FakeContainer {
   running = false;
+  images: Record<string, string> = { radio: RADIO_IMAGE };
   requests: { path: string; body: unknown }[] = [];
   replies: Record<string, () => Response> = {
     '/status': () => Response.json({ active: true }),
@@ -56,13 +58,35 @@ class FakeContainer {
   }
 }
 
-const gatewayStub = { updateVoiceState: vi.fn(), listeners: vi.fn() };
+const gatewayStub = { updateVoiceState: vi.fn(), listeners: vi.fn(), status: vi.fn() };
 const env = { DISCORD_GATEWAY: { getByName: () => gatewayStub } } as unknown as Env;
 let container: FakeContainer;
 let kv: Map<string, unknown>;
 let alarm: number | null;
 let pending: Promise<unknown>[];
-let player: RadioPlayer;
+
+function createRadio() {
+  const state = {
+    container,
+    exports: { RadioCallback: (options: object) => ({ callback: options }) },
+    storage: {
+      kv: {
+        get: (key: string) => kv.get(key),
+        put: (key: string, value: unknown) => kv.set(key, structuredClone(value)),
+        delete: (key: string) => kv.delete(key),
+      },
+      setAlarm: async (time: number) => {
+        alarm = time;
+      },
+      deleteAlarm: async () => {
+        alarm = null;
+      },
+    },
+    waitUntil: (promise: Promise<unknown>) => pending.push(promise),
+    blockConcurrencyWhile: (callback: () => Promise<unknown>) => callback(),
+  };
+  return new Radio(state as unknown as DurableObjectState, env);
+}
 
 function createPlayer() {
   const state = {
@@ -99,7 +123,7 @@ beforeEach(() => {
   pending = [];
   gatewayStub.updateVoiceState.mockReset().mockResolvedValue(true);
   gatewayStub.listeners.mockReset().mockResolvedValue(1);
-  player = createPlayer();
+  gatewayStub.status.mockReset().mockResolvedValue({ started: true });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -108,14 +132,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('RadioPlayer', () => {
-  it('starts a container with a callback for its guild, then plays the station', async () => {
-    expect(await player.play('300', '400', STATION)).toBeUndefined();
+describe('Radio', () => {
+  let radio: Radio;
+
+  beforeEach(() => {
+    radio = createRadio();
+  });
+
+  it('starts a container with the configured image, standard-1 instance, internet, and callback', async () => {
+    expect(await radio.play('300', '400', STATION)).toBeUndefined();
 
     expect(container.interceptOutboundHttp).toHaveBeenCalledExactlyOnceWith('player.internal', {
       callback: { props: { guildId: '300' } },
     });
-    expect(container.start).toHaveBeenCalledExactlyOnceWith({ enableInternet: true });
+    expect(container.start).toHaveBeenCalledExactlyOnceWith({
+      image: RADIO_IMAGE,
+      instance: 'standard-1',
+      enableInternet: true,
+    });
     expect(container.requests).toEqual([
       { path: '/status', body: undefined },
       { path: '/play', body: { guildId: '300', channelId: '400', url: STATION.url } },
@@ -125,8 +159,8 @@ describe('RadioPlayer', () => {
 
   it('starts one container for plays that arrive together', async () => {
     const results = await Promise.all([
-      player.play('300', '400', STATION),
-      player.play('300', '400', STATION),
+      radio.play('300', '400', STATION),
+      radio.play('300', '400', STATION),
     ]);
 
     expect(results).toEqual([undefined, undefined]);
@@ -135,9 +169,9 @@ describe('RadioPlayer', () => {
   });
 
   it('switches stations in the same container', async () => {
-    await player.play('300', '400', STATION);
+    await radio.play('300', '400', STATION);
 
-    await player.play('300', '400', { name: 'Jazz FM', url: 'https://jazz.example/stream' });
+    await radio.play('300', '400', { name: 'Jazz FM', url: 'https://jazz.example/stream' });
 
     expect(container.start).toHaveBeenCalledOnce();
     expect(container.paths()).toEqual(['/status', '/play', '/play']);
@@ -147,9 +181,7 @@ describe('RadioPlayer', () => {
     container.replies['/play'] = () =>
       Response.json({ error: "That station isn't streaming right now." });
 
-    expect(await player.play('300', '400', STATION)).toBe(
-      "That station isn't streaming right now.",
-    );
+    expect(await radio.play('300', '400', STATION)).toBe("That station isn't streaming right now.");
     expect(container.destroy).toHaveBeenCalledOnce();
     expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
     expect(alarm).toBeNull();
@@ -158,13 +190,13 @@ describe('RadioPlayer', () => {
   it('gives a general reason when the container crashes mid-request', async () => {
     container.replies['/play'] = () => new Response(null, { status: 500 });
 
-    expect(await player.play('300', '400', STATION)).toBe("The radio couldn't play that station.");
+    expect(await radio.play('300', '400', STATION)).toBe("The radio couldn't play that station.");
   });
 
   it('stops: destroys the container and leaves the channel once', async () => {
-    await player.play('300', '400', STATION);
+    await radio.play('300', '400', STATION);
 
-    expect(await player.stop()).toBe(true);
+    expect(await radio.stop()).toBe(true);
     await settle();
 
     expect(container.destroy).toHaveBeenCalledOnce();
@@ -172,7 +204,7 @@ describe('RadioPlayer', () => {
     expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
     expect(alarm).toBeNull();
     expect(console.error).not.toHaveBeenCalled();
-    expect(await player.stop()).toBe(false);
+    expect(await radio.stop()).toBe(false);
   });
 
   it.each([
@@ -181,7 +213,7 @@ describe('RadioPlayer', () => {
   ])(
     'leaves the channel and logs it when its container %s on its own',
     async (_, error, logged) => {
-      await player.play('300', '400', STATION);
+      await radio.play('300', '400', STATION);
 
       container.crash(error);
       await settle();
@@ -202,7 +234,7 @@ describe('RadioPlayer', () => {
     container.start();
     kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
 
-    createPlayer();
+    createRadio();
     container.crash();
 
     await vi.waitFor(() =>
@@ -218,17 +250,17 @@ describe('RadioPlayer', () => {
     } as never;
 
     it('passes them to a running container, and follows the bot when it is moved', async () => {
-      await player.play('300', '400', STATION);
+      await radio.play('300', '400', STATION);
 
-      await player.voiceEvent(state);
-      await player.alarm();
+      await radio.voiceEvent(state);
+      await radio.alarm();
 
       expect(container.requests.at(-2)).toEqual({ path: '/voice', body: state });
       expect(gatewayStub.listeners).toHaveBeenCalledExactlyOnceWith('300', '401');
     });
 
     it('drops them without a container', async () => {
-      await player.voiceEvent(state);
+      await radio.voiceEvent(state);
 
       expect(container.requests).toEqual([]);
     });
@@ -236,13 +268,13 @@ describe('RadioPlayer', () => {
 
   describe('watchdog', () => {
     beforeEach(async () => {
-      await player.play('300', '400', STATION);
+      await radio.play('300', '400', STATION);
     });
 
     it('keeps playing while someone listens', async () => {
       vi.advanceTimersByTime(30_000);
 
-      await player.alarm();
+      await radio.alarm();
 
       expect(container.running).toBe(true);
       expect(alarm).toBe(Date.now() + 30_000);
@@ -251,7 +283,7 @@ describe('RadioPlayer', () => {
     it('leaves as soon as it finds nobody listening', async () => {
       gatewayStub.listeners.mockResolvedValue(0);
 
-      await player.alarm();
+      await radio.alarm();
 
       expect(container.running).toBe(false);
       expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
@@ -260,7 +292,7 @@ describe('RadioPlayer', () => {
     it('leaves when the container has given up on the voice connection or stream', async () => {
       container.replies['/status'] = () => Response.json({ active: false });
 
-      await player.alarm();
+      await radio.alarm();
 
       expect(container.running).toBe(false);
     });
@@ -268,7 +300,7 @@ describe('RadioPlayer', () => {
     it('leaves after 12 hours no matter what', async () => {
       vi.advanceTimersByTime(12 * 60 * 60 * 1_000);
 
-      await player.alarm();
+      await radio.alarm();
 
       expect(container.running).toBe(false);
     });
@@ -276,11 +308,113 @@ describe('RadioPlayer', () => {
     it('keeps watching when a check fails, since Cloudflare retries an alarm only six times', async () => {
       gatewayStub.listeners.mockRejectedValue(new Error('Gateway unavailable'));
 
-      await player.alarm();
+      await radio.alarm();
 
       expect(container.running).toBe(true);
       expect(alarm).toBe(Date.now() + 30_000);
     });
+
+    it('keeps watching to retry leaving when the Started Gateway is temporarily disconnected', async () => {
+      gatewayStub.listeners.mockResolvedValue(0);
+      gatewayStub.updateVoiceState.mockResolvedValue(false);
+      gatewayStub.status.mockResolvedValue({ started: true });
+
+      await radio.alarm();
+
+      expect(container.running).toBe(false);
+      expect(alarm).toBe(Date.now() + 30_000);
+      expect(kv.get('playing')).toBeDefined();
+    });
+
+    it('clears its state without retrying when the Gateway is Stopped', async () => {
+      gatewayStub.listeners.mockResolvedValue(0);
+      gatewayStub.updateVoiceState.mockResolvedValue(false);
+      gatewayStub.status.mockResolvedValue({ started: false });
+
+      await radio.alarm();
+
+      expect(alarm).toBeNull();
+      expect(kv.get('playing')).toBeUndefined();
+    });
+  });
+});
+
+describe('RadioPlayer', () => {
+  it('destroys its container, leaves the voice channel, and clears its alarm when the alarm fires while playing', async () => {
+    container.start();
+    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
+    alarm = Date.now();
+    const legacy = createPlayer();
+
+    await legacy.alarm();
+    await settle();
+
+    expect(container.destroy).toHaveBeenCalledOnce();
+    expect(container.running).toBe(false);
+    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
+    expect(alarm).toBeNull();
+    expect(kv.get('playing')).toBeUndefined();
+  });
+
+  it('never starts a container', async () => {
+    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
+    alarm = Date.now();
+    const legacy = createPlayer();
+    container.start.mockClear();
+
+    await legacy.alarm();
+    await legacy.stop();
+
+    expect(container.start).not.toHaveBeenCalled();
+    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
+    expect(alarm).toBeNull();
+  });
+
+  it('stops cleanly when stop() is called while playing', async () => {
+    container.start();
+    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
+    alarm = Date.now() + 30_000;
+    const legacy = createPlayer();
+
+    expect(await legacy.stop()).toBe(true);
+    await settle();
+
+    expect(container.destroy).toHaveBeenCalledOnce();
+    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
+    expect(alarm).toBeNull();
+    expect(console.error).not.toHaveBeenCalled();
+    expect(await legacy.stop()).toBe(false);
+  });
+
+  it('leaves the channel when its container exits on its own during cutover', async () => {
+    container.start();
+    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
+    alarm = Date.now() + 30_000;
+    createPlayer();
+
+    container.crash();
+    await settle();
+
+    expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
+    expect(alarm).toBeNull();
+    expect(kv.get('playing')).toBeUndefined();
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('retries its alarm if the Started Gateway is disconnected when winding down', async () => {
+    container.start();
+    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
+    alarm = Date.now();
+    gatewayStub.updateVoiceState.mockResolvedValue(false);
+    gatewayStub.status.mockResolvedValue({ started: true });
+    const legacy = createPlayer();
+
+    await legacy.alarm();
+    await settle();
+
+    expect(container.running).toBe(false);
+    expect(alarm).toBe(Date.now() + 30_000);
+    expect(kv.get('playing')).toBeDefined();
   });
 });
 

@@ -43,10 +43,10 @@ export async function handleEvent(packet: GatewayDispatchPayload, context: Event
   if (packet.t === GatewayDispatchEvents.VoiceStateUpdate && packet.d.guild_id) {
     saveVoiceState(sql, packet.d.guild_id, packet.d);
     if (packet.d.user_id === bot.id) {
-      return env.RADIO_PLAYER.getByName(packet.d.guild_id).voiceEvent(packet);
+      return env.RADIO.getByName(packet.d.guild_id).voiceEvent(packet);
     }
   }
   if (packet.t === GatewayDispatchEvents.VoiceServerUpdate) {
-    return env.RADIO_PLAYER.getByName(packet.d.guild_id).voiceEvent(packet);
+    return env.RADIO.getByName(packet.d.guild_id).voiceEvent(packet);
   }
 }

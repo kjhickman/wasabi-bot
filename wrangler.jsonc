@@ -15,6 +15,10 @@
       "type": "durable-object",
       "storage": "sqlite",
     },
+    "Radio": {
+      "type": "durable-object",
+      "storage": "sqlite",
+    },
     "RadioPlayer": {
       "type": "durable-object",
       "storage": "sqlite",
@@ -23,10 +27,19 @@
   "durable_objects": {
     "bindings": [
       { "name": "DISCORD_GATEWAY", "class_name": "DiscordGateway" },
+      { "name": "RADIO", "class_name": "Radio" },
       { "name": "RADIO_PLAYER", "class_name": "RadioPlayer" },
     ],
   },
   "containers": [
+    {
+      "name": "discord-bot-radio",
+      "class_name": "Radio",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "radio": { "dockerfile": "./voice/Dockerfile" },
+      },
+    },
     {
       "class_name": "RadioPlayer",
       "image": "./voice/Dockerfile",
@@ -44,11 +57,20 @@
       "durable_objects": {
         "bindings": [
           { "name": "DISCORD_GATEWAY", "class_name": "DiscordGateway" },
+          { "name": "RADIO", "class_name": "Radio" },
           { "name": "RADIO_PLAYER", "class_name": "RadioPlayer" },
         ],
         "code_update_strategy": { "mode": "immediate" },
       },
       "containers": [
+        {
+          "name": "discord-bot-prod-radio",
+          "class_name": "Radio",
+          "scheduling_policy": "durable_object",
+          "images": {
+            "radio": { "dockerfile": "./voice/Dockerfile" },
+          },
+        },
         {
           "class_name": "RadioPlayer",
           "image": "./voice/Dockerfile",
@@ -69,11 +91,20 @@
       "durable_objects": {
         "bindings": [
           { "name": "DISCORD_GATEWAY", "class_name": "DiscordGateway" },
+          { "name": "RADIO", "class_name": "Radio" },
           { "name": "RADIO_PLAYER", "class_name": "RadioPlayer" },
         ],
         "code_update_strategy": { "mode": "immediate" },
       },
       "containers": [
+        {
+          "name": "discord-bot-staging-radio",
+          "class_name": "Radio",
+          "scheduling_policy": "durable_object",
+          "images": {
+            "radio": { "dockerfile": "./voice/Dockerfile" },
+          },
+        },
         {
           "class_name": "RadioPlayer",
           "image": "./voice/Dockerfile",

@@ -10,7 +10,7 @@ import { sqlStorage } from './fixtures/sql.ts';
 const BOT = { id: '100', username: 'wasabibot' } as APIUser;
 const voiceEvent = vi.fn();
 const getByName = vi.fn(() => ({ voiceEvent }));
-const env = { RADIO_PLAYER: { getByName } } as unknown as CommandEnv;
+const env = { RADIO: { getByName } } as unknown as CommandEnv;
 let sql: SqlStorage;
 
 function dispatch(t: string, d: object) {

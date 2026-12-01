@@ -6,7 +6,7 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` for setup a
 
 - TypeScript on Cloudflare Workers (`wrangler.jsonc`), with Hono for HTTP routes
 - A Durable Object (`DiscordGateway`, SQLite storage) holds the single Discord Gateway WebSocket. A Durable Object alarm checks the connection every 30 seconds. In Prod and Staging, a cron every 15 minutes restarts that alarm loop if it ever stops.
-- `/radio` plays internet radio in voice channels. Each guild that's playing gets a `RadioPlayer` Durable Object, which starts a Cloudflare Container (Node, `@discordjs/voice`, ffmpeg) for the voice connection and stream. The container's voice joins and leaves go through `DiscordGateway`'s connection. Stations come from Radio Browser.
+- `/radio` plays internet radio in voice channels. Each guild that's playing gets a `Radio` Durable Object, which starts a Cloudflare Container (Node, `@discordjs/voice`, ffmpeg) for the voice connection and stream. The container's voice joins and leaves go through `DiscordGateway`'s connection. Stations come from Radio Browser.
 - OpenAI writes chat replies when someone mentions or DMs the bot, and some slash commands use it too
 - `discord-api-types` for Discord types
 - Vite+ (`vp`) for dev, build, format, lint, and tests (Vitest). `tsrs` for type checking.
@@ -19,7 +19,7 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` for setup a
 - `src/gateway/`: the Durable Object lifecycle, the WebSocket connection, and interaction handling
 - `src/chat/`: replies to mentions and DMs using OpenAI, with slash commands available as tools
 - `src/commands/`: slash and message commands, registered in `index.ts` and run by `runner.ts`, which charges their Uses
-- `src/radio/`: the `RadioPlayer` Durable Object, the callback its container uses to reach the Gateway, and Radio Browser lookups
+- `src/radio/`: the `Radio` Durable Object (and `RadioPlayer` while any cutover Radios wind down), the callback its container uses to reach the Gateway, and Radio Browser lookups
 - `voice/`: the radio's container image and its server, which holds the voice connection and streams the station. It has its own `package.json`; `npm install` at the root installs it too.
 - `lint/`: the `wasabi/no-comments` lint rule, and `comments-baseline.json`, the comments it still allows
 - `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI), `staging.sh` (start, stop or check Staging's Gateway) and `worktree.sh` (make a worktree for new work)
