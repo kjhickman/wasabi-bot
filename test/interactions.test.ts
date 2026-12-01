@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { caption as captionCommand } from '../src/commands/caption.ts';
 import { reply } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
-import { createRunner, type Runner } from '../src/commands/runner.ts';
+import { mock as mockCommand } from '../src/commands/mock.ts';
+import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
 import { ModerationBlockedError } from '../src/openai.ts';
@@ -49,10 +50,12 @@ function handle(command: APIInteraction, using = usage) {
   return handleInteraction(command, { env, sql, runner: createRunner(env, using) });
 }
 
+function callbackCalls() {
+  return fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/callback'));
+}
+
 function callbacks() {
-  return fetchMock.mock.calls
-    .filter(([url]) => String(url).endsWith('/callback'))
-    .map(([, init]) => JSON.parse(init!.body as string));
+  return callbackCalls().map(([, init]) => JSON.parse(init!.body as string));
 }
 
 function edits() {
@@ -429,25 +432,12 @@ describe('running Slash Commands', () => {
 });
 
 describe('replying with files', () => {
-  it('uploads a reply’s files as multipart through the callback when the Command never deferred', async () => {
-    const image = new File(['png'], 'cat.png', { type: 'image/png' });
-    const runner: Runner = {
-      admit: () => ({
-        ok: true,
-        deferred: false,
-        run: async () => ({ outcome: 'ok', response: reply({ content: 'here' }, [image]) }),
-      }),
-    };
+  const image = new File(['png'], 'cat.png', { type: 'image/png' });
 
-    await handleInteraction(interaction({ user: { id: '200' } }, { name: 'upload' }), {
-      env,
-      sql,
-      runner,
-    });
-
-    const callbackCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/callback'));
-    expect(callbackCalls).toHaveLength(1);
-    const [[, init]] = callbackCalls as [[unknown, RequestInit]];
+  async function expectImageUploadedThroughCallback(spanName: string) {
+    const calls = callbackCalls();
+    expect(calls).toHaveLength(1);
+    const [[, init]] = calls as [[unknown, RequestInit]];
     const body = init.body as FormData;
     expect(body).toBeInstanceOf(FormData);
     expect(JSON.parse(body.get('payload_json') as string)).toEqual({
@@ -459,7 +449,33 @@ describe('replying with files', () => {
     expect(uploaded.name).toBe('cat.png');
     expect(await uploaded.text()).toBe('png');
     expect(new Headers(init.headers).has('Content-Type')).toBe(false);
-    expect(span('interaction /upload')).toMatchObject({ deferred: false, outcome: 'ok' });
+    expect(span(spanName)).toMatchObject({ deferred: false, outcome: 'ok' });
+  }
+
+  it('uploads a Slash Command’s files as multipart through the callback when it never deferred', async () => {
+    vi.spyOn(conchCommand, 'execute').mockResolvedValue(reply({ content: 'here' }, [image]));
+
+    await handle(conch({ user: { id: '200' } }));
+
+    await expectImageUploadedThroughCallback('interaction /conch');
+  });
+
+  it('uploads a Message Command’s files as multipart through the callback when it never deferred', async () => {
+    vi.spyOn(mockCommand, 'execute').mockReturnValue(reply({ content: 'here' }, [image]));
+
+    await handle(
+      interaction(
+        { user: { id: '200' } },
+        {
+          type: 3,
+          name: 'Mock',
+          target_id: '800',
+          resolved: { messages: { '800': { content: 'nice job' } } },
+        },
+      ),
+    );
+
+    await expectImageUploadedThroughCallback('interaction Mock');
   });
 });
 
