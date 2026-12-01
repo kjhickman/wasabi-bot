@@ -22,7 +22,7 @@ import type { ResponseInputItem, Tool } from '../openai.ts';
 import type { Usage } from '../usage.ts';
 import { promptWindow } from './window.ts';
 
-const HISTORY_LIMIT = 50;
+const HISTORY_LIMIT = 100;
 const MAX_TOOL_ROUNDS = 3;
 const COMMAND_TIMEOUT_MS = 120_000;
 const REPLY_TIMEOUT_MS = 180_000;

@@ -992,6 +992,31 @@ describe('the history window of a cached channel', () => {
     );
   });
 
+  it('holds fifty messages through the mention when the cold read already has later ones', async () => {
+    const trigger = { ...mention, id: '60' } as GatewayMessageCreateDispatchData;
+    const history = [
+      ...Array.from({ length: 59 }, (_, i) => note(i + 1, `note ${i + 1}`)),
+      trigger,
+      ...Array.from({ length: 3 }, (_, i) => note(61 + i, `later ${i + 1}`)),
+    ];
+    const otherwise = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v10/channels/42/messages') {
+        return Response.json(history.slice(-Number(url.searchParams.get('limit'))).reverse());
+      }
+      return otherwise(input, init);
+    });
+
+    await replyToMessage(trigger, options());
+
+    expect(inputs()[0]).toHaveLength(50);
+    expect(inputs()[0]!.at(-1)).toEqual({
+      role: 'user',
+      content: 'Kyle: @WasabiBot what should we play?',
+    });
+  });
+
   it('keeps the same starting message while the history grows from 50 to 70 messages', async () => {
     for (let turn = 0; turn < 11; turn++) await ask('what next?');
 
