@@ -39,7 +39,9 @@ To roll back or redeploy, run CI on an existing tag: `gh workflow run ci.yml --r
 | `npm install`                            | Install dependencies and generate Worker types                 |
 | `npm run dev`                            | Run locally and connect                                        |
 | `npm run check`                          | Check formatting, lint, and types (`npx vp check --fix` fixes) |
+| `npm run typecheck`                      | Check types only                                               |
 | `npm test`                               | Run tests                                                      |
+| `npm run worktree -- <branch>`           | Make a worktree for new work, after removing long-merged ones  |
 | `npm run deploy -- staging\|prod`        | Deploy one environment (CI runs this)                          |
 | `npm run staging -- start\|stop\|status` | Start, stop or check Staging's Gateway                         |
 
