@@ -1,7 +1,6 @@
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
-  InteractionResponseType,
   type APIApplicationCommandInteractionDataOption,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -83,10 +82,7 @@ describe('/conch', () => {
   ])('replies directly with %s without randomizing', async (answer, content) => {
     decide = () => choice(answer);
 
-    expect(await ask(options)).toEqual({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content },
-    });
+    expect(await ask(options)).toEqual({ content });
   });
 
   it.each([
@@ -99,10 +95,7 @@ describe('/conch', () => {
     vi.mocked(Math.random).mockReturnValue(random);
     decide = () => choice('unsure');
 
-    expect(await ask(options)).toEqual({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content },
-    });
+    expect(await ask(options)).toEqual({ content });
   });
 
   it.each<{ options: APIApplicationCommandInteractionDataOption[] | undefined }>([

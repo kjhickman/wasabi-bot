@@ -9,9 +9,10 @@ import {
   type APIApplicationCommandInteraction,
   type APIInteraction,
   type APIInteractionResponse,
+  type APIInteractionResponseChannelMessageWithSource,
 } from 'discord-api-types/v10';
-import { reply, type CommandResponse } from '../commands/command.ts';
-import { commandName, getCommand } from '../commands/index.ts';
+import type { CommandResult } from '../commands/command.ts';
+import { commandName } from '../commands/index.ts';
 import type { Runner } from '../commands/runner.ts';
 import {
   discordFetch,
@@ -20,7 +21,6 @@ import {
   responseDetails,
   snowflakeTime,
 } from '../discord.ts';
-import type { CommandEnv } from '../env.ts';
 import { log } from '../log.ts';
 import { claim } from '../storage.ts';
 
@@ -28,9 +28,9 @@ const RESPONSE_WINDOW_MS = 3_000;
 const CALLBACK_BUDGET_MS = 750;
 const CALLBACK_TIMEOUT_MS = 10_000;
 const DEFERRED_BUDGET_MS = 120_000;
+const NO_MENTIONS = { parse: [] };
 
 export interface InteractionOptions {
-  env: CommandEnv;
   sql: SqlStorage;
   runner: Runner;
 }
@@ -53,7 +53,7 @@ export async function handleInteraction(interaction: APIInteraction, options: In
 async function answer(
   interaction: APIApplicationCommandInteraction | APIApplicationCommandAutocompleteInteraction,
   name: string,
-  { env, sql, runner }: InteractionOptions,
+  { sql, runner }: InteractionOptions,
   span: Span,
 ) {
   const user = interaction.member?.user ?? interaction.user;
@@ -116,9 +116,12 @@ async function answer(
   };
 
   if (interaction.type === InteractionType.ApplicationCommandAutocomplete) {
+    const budget = deadline - Date.now() - CALLBACK_BUDGET_MS;
+    const choices =
+      budget > 0 ? await runner.autocomplete(interaction.data, AbortSignal.timeout(budget)) : [];
     const sent = await callback({
       type: InteractionResponseType.ApplicationCommandAutocompleteResult,
-      data: { choices: await suggest(interaction, env, deadline) },
+      data: { choices },
     });
     span.setAttribute('outcome', sent ? 'ok' : 'error');
     return;
@@ -131,19 +134,15 @@ async function answer(
     return;
   }
 
-  const admission = runner.admit(data, { userId: user.id, guildId: interaction.guild_id });
-  if (!admission.ok) {
-    span.setAttribute('outcome', admission.refusal);
-    await callback(ephemeral(admission.reason));
-    return;
-  }
-
-  const edit = async ({ files = [], data: { flags: _flags, ...message } }: CommandResponse) => {
+  const edit = async ({ content, files = [] }: CommandResult) => {
     let edited: Response;
     try {
       edited = await discordFetch(
         Routes.webhookMessage(interaction.application_id, interaction.token, '@original'),
-        { method: 'PATCH', body: multipartMessage(message, files) },
+        {
+          method: 'PATCH',
+          body: multipartMessage({ content, allowed_mentions: NO_MENTIONS }, files),
+        },
       );
     } catch (error) {
       log.error('Could not reach Discord with the interaction edit', { ...context, error });
@@ -156,62 +155,47 @@ async function answer(
     return edited.ok;
   };
 
-  const refused = new AbortController();
-  let acknowledgment: Promise<boolean> | undefined;
-  const acknowledge = () =>
-    (acknowledgment ??= callback({
-      type: InteractionResponseType.DeferredChannelMessageWithSource,
-    }).then((ok) => {
-      if (!ok) refused.abort();
-      return ok;
-    }));
-
-  const acknowledged = admission.deferred ? acknowledge() : Promise.resolve(true);
-  const budget = admission.deferred
-    ? DEFERRED_BUDGET_MS
-    : deadline - Date.now() - CALLBACK_BUDGET_MS;
-  const signal = AbortSignal.any([
-    refused.signal,
-    budget > 0 ? AbortSignal.timeout(budget) : AbortSignal.abort(),
-  ]);
-  const [ok, result] = await Promise.all([
-    acknowledged,
-    admission.run(signal, async () => {
-      if (!(await acknowledge())) throw new Error('Discord did not accept the deferral');
-    }),
-  ]);
-  if (!ok || result.outcome === 'error') {
+  const run = await runner.run(
+    data,
+    { userId: user.id, guildId: interaction.guild_id },
+    {
+      budgetMs: deadline - Date.now() - CALLBACK_BUDGET_MS,
+      deferredBudgetMs: DEFERRED_BUDGET_MS,
+      defer: () => callback({ type: InteractionResponseType.DeferredChannelMessageWithSource }),
+    },
+  );
+  if (run.outcome === 'refused') {
+    span.setAttribute('outcome', run.refusal);
+    await callback(ephemeral(run.reason));
+    return;
+  }
+  if (run.outcome === 'error') {
     span.setAttribute('outcome', 'error');
     return;
   }
-  const deferred = acknowledgment !== undefined;
-  span.setAttribute('deferred', deferred);
-  const response = result.outcome === 'ok' ? result.response : ephemeral(result.message);
-  const sent = deferred ? await edit(response) : await callback(callbackBody(response));
-  span.setAttribute('outcome', sent ? result.outcome : 'error');
+  span.setAttribute('deferred', run.deferred);
+  const sent =
+    run.outcome === 'ok'
+      ? run.deferred
+        ? await edit(run.result)
+        : await callback(replyBody(run.result))
+      : run.deferred
+        ? await edit({ content: run.message })
+        : await callback(ephemeral(run.message));
+  span.setAttribute('outcome', sent ? run.outcome : 'error');
 }
 
-async function suggest(
-  interaction: APIApplicationCommandAutocompleteInteraction,
-  env: CommandEnv,
-  deadline: number,
-) {
-  const { name } = interaction.data;
-  const command = getCommand(name);
-  const budget = deadline - Date.now() - CALLBACK_BUDGET_MS;
-  if (!command?.autocomplete || budget <= 0) return [];
-  return command
-    .autocomplete(interaction.data, env, AbortSignal.timeout(budget))
-    .catch((error: unknown) => {
-      log.error('Autocomplete failed', { command: name, error });
-      return [];
-    });
-}
-
-function callbackBody({ files = [], ...response }: CommandResponse) {
+function replyBody({ content, files = [] }: CommandResult): APIInteractionResponse | FormData {
+  const response: APIInteractionResponseChannelMessageWithSource = {
+    type: InteractionResponseType.ChannelMessageWithSource,
+    data: { content, allowed_mentions: NO_MENTIONS },
+  };
   return files.length > 0 ? multipartResponse(response, files) : response;
 }
 
-function ephemeral(content: string) {
-  return reply({ content, flags: MessageFlags.Ephemeral });
+function ephemeral(content: string): APIInteractionResponseChannelMessageWithSource {
+  return {
+    type: InteractionResponseType.ChannelMessageWithSource,
+    data: { content, flags: MessageFlags.Ephemeral },
+  };
 }

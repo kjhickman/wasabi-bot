@@ -1,42 +1,42 @@
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
-  InteractionResponseType,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { radio } from '../src/commands/radio.ts';
+import { createChatTools, type ToolContext } from '../src/chat/tools.ts';
+import type { SlashCommand } from '../src/commands/command.ts';
+import { commands } from '../src/commands/index.ts';
 import { createRunner } from '../src/commands/runner.ts';
-import {
-  commandTools,
-  offers,
-  runCommandTool,
-  runTool,
-  type ToolContext,
-} from '../src/chat/tools.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { createUsage } from '../src/usage.ts';
 import { chooseArgs } from './fixtures/builders.ts';
-import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
+import { fakeOpenAI } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const env = {} as CommandEnv;
 const signal = new AbortController().signal;
 const replyFlag = { type: 'boolean', description: expect.any(String) };
-let openai: ReturnType<typeof fakeOpenAI>;
 let context: ToolContext;
-function definition(extra: object) {
+
+function command(extra: object): SlashCommand {
   return {
-    name: 'test',
-    description: 'A test command.',
-    type: ApplicationCommandType.ChatInput,
-    ...extra,
-  } as RESTPostAPIChatInputApplicationCommandsJSONBody;
+    definition: {
+      name: 'test',
+      description: 'A test command.',
+      type: ApplicationCommandType.ChatInput,
+      ...extra,
+    } as RESTPostAPIChatInputApplicationCommandsJSONBody,
+    execute: () => ({ content: 'ok' }),
+  };
 }
 
-function chatReply(fake = fakeOpenAI()): ToolContext {
-  openai = fake;
-  const usage = createUsage(sqlStorage(), openai);
+function commandToolsFor(list: readonly SlashCommand[]) {
+  return createChatTools(list).tools.filter((tool) => tool.name !== 'radio_search');
+}
+
+function chatReply(): ToolContext {
+  const usage = createUsage(sqlStorage(), fakeOpenAI());
   const hold = usage.hold('text', '200');
   if (!hold.ok) throw new Error(hold.reason);
   return { runner: createRunner(env, usage), use: hold.use, userId: '200', signal };
@@ -52,9 +52,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('commandTools', () => {
-  it('offers every command as a tool, and each /radio subcommand as its own', () => {
-    expect(commandTools.map((tool) => tool.name)).toEqual([
+describe('createChatTools', () => {
+  it('offers every command, each /radio subcommand, and radio_search', () => {
+    expect(createChatTools(commands).tools.map((tool) => tool.name)).toEqual([
       'conch',
       'choose',
       'caption',
@@ -64,13 +64,14 @@ describe('commandTools', () => {
       'radio_play',
       'radio_stop',
       'help',
+      'radio_search',
     ]);
   });
 
   it('builds a subcommand’s tool from its own description and options', () => {
     expect(
-      offers(
-        definition({
+      commandToolsFor([
+        command({
           options: [
             {
               type: ApplicationCommandOptionType.Subcommand,
@@ -92,7 +93,7 @@ describe('commandTools', () => {
             },
           ],
         }),
-      ).map((entry) => entry.tool),
+      ]),
     ).toEqual([
       expect.objectContaining({
         name: 'test_add',
@@ -109,7 +110,7 @@ describe('commandTools', () => {
   });
 
   it('leaves image options out of the schema and describes where the image comes from', () => {
-    expect(commandTools.find((tool) => tool.name === 'edit')).toEqual({
+    expect(commandToolsFor(commands).find((tool) => tool.name === 'edit')).toEqual({
       type: 'function',
       name: 'edit',
       description:
@@ -128,8 +129,8 @@ describe('commandTools', () => {
   });
 
   it('maps choices and number limits, and allows null for optional options', () => {
-    const [entry] = offers(
-      definition({
+    const [tool] = commandToolsFor([
+      command({
         options: [
           {
             type: ApplicationCommandOptionType.Integer,
@@ -151,9 +152,9 @@ describe('commandTools', () => {
           { type: ApplicationCommandOptionType.Boolean, name: 'secret', description: 'Secret' },
         ],
       }),
-    );
+    ]);
 
-    expect(entry!.tool.parameters).toEqual({
+    expect(tool!.parameters).toEqual({
       type: 'object',
       properties: {
         sides: { type: 'integer', description: 'Sides', minimum: 2, maximum: 100 },
@@ -181,87 +182,12 @@ describe('commandTools', () => {
       },
     ],
   ])('leaves out a command that %s', (_, extra) => {
-    expect(offers(definition(extra))).toEqual([]);
+    expect(commandToolsFor([command(extra)])).toEqual([]);
   });
 });
 
-describe('runCommandTool', () => {
-  it('runs the command with the arguments that are not null', async () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.9);
-
-    expect(await runCommandTool('choose', JSON.stringify(chooseArgs), context)).toEqual({
-      output: 'Choosing between: WoW, Overwatch\nI choose **Overwatch**!',
-      files: [],
-    });
-  });
-
-  it('runs a subcommand for the server the conversation is in', async () => {
-    const execute = vi.spyOn(radio, 'execute').mockResolvedValue({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: 'Playing **Classic Rock 109** in <#400>.' },
-    });
-
-    const result = await runCommandTool('radio_play', JSON.stringify({ station: 'classic rock' }), {
-      ...context,
-      guildId: '300',
-    });
-
-    expect(result).toEqual({ output: 'Playing **Classic Rock 109** in <#400>.', files: [] });
-    expect(execute).toHaveBeenCalledExactlyOnceWith(
-      {
-        id: '0',
-        type: ApplicationCommandType.ChatInput,
-        name: 'radio',
-        options: [
-          {
-            type: ApplicationCommandOptionType.Subcommand,
-            name: 'play',
-            options: [
-              { name: 'station', type: ApplicationCommandOptionType.String, value: 'classic rock' },
-            ],
-          },
-        ],
-      },
-      { env, signal, guildId: '300', userId: '200' },
-    );
-  });
-
-  it('passes on the files a command makes and tells the model they are attached', async () => {
-    const result = await runCommandTool('imagine', JSON.stringify({ prompt: 'a frog' }), context);
-
-    expect(result).toEqual({
-      output: '> a frog\nThe image is attached to your reply.',
-      files: [expect.objectContaining({ name: 'image.png', type: 'image/png' })],
-    });
-    expect(await result.files[0]!.text()).toBe('image');
-  });
-
-  it('hands back the command’s own text as the reply when the model asks for it', async () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.9);
-
-    expect(
-      await runCommandTool(
-        'choose',
-        JSON.stringify({ ...chooseArgs, reply_with_result: true }),
-        context,
-      ),
-    ).toEqual({
-      output: 'Choosing between: WoW, Overwatch\nI choose **Overwatch**!',
-      files: [],
-      reply: 'Choosing between: WoW, Overwatch\nI choose **Overwatch**!',
-    });
-    expect(
-      await runCommandTool(
-        'imagine',
-        JSON.stringify({ prompt: 'a frog', reply_with_result: true }),
-        context,
-      ),
-    ).toEqual({
-      output: '> a frog\nThe image is attached to your reply.',
-      files: [expect.objectContaining({ name: 'image.png' })],
-      reply: '> a frog',
-    });
-  });
+describe('running tools', () => {
+  const chatTools = createChatTools(commands);
 
   it.each([
     ['an unknown command', 'nope', '{}', 'Error: unknown command.'],
@@ -278,7 +204,7 @@ describe('runCommandTool', () => {
       'Error: option1 must be 1 to 100 characters long.',
     ],
   ])('returns an error for %s', async (_, name, args, expected) => {
-    expect(await runCommandTool(name, args, context)).toEqual({
+    expect(await chatTools.run(name, args, context)).toEqual({
       output: expected,
       files: [],
     });
@@ -289,15 +215,15 @@ describe('runCommandTool', () => {
     ['null arguments', 'choose', '/choose', 'null'],
     ['null arguments to a command without options', 'flip', '/flip', 'null'],
     ['null arguments to a subcommand', 'radio_stop', '/radio stop', 'null'],
-  ])('fails only this tool call, and logs it once, for %s', async (_, name, command, args) => {
-    expect(await runCommandTool(name, args, { ...context, guildId: '300' })).toEqual({
+  ])('fails only this tool call, and logs it once, for %s', async (_, name, commandName, args) => {
+    expect(await chatTools.run(name, args, { ...context, guildId: '300' })).toEqual({
       output: 'Error: the command failed.',
       files: [],
     });
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: 'Command failed',
-        command,
+        command: commandName,
         userId: '200',
         guildId: '300',
         error: expect.objectContaining({ name: expect.stringMatching(/Error$/) }),
@@ -306,91 +232,67 @@ describe('runCommandTool', () => {
     );
   });
 
-  it('fills attachment options with the conversation’s image, and keeps captions text-only', async () => {
-    const image = {
-      id: '700',
-      filename: 'cat.png',
-      content_type: 'image/png',
-      size: 4,
-      url: 'https://cdn.discordapp.com/attachments/42/700/cat.png',
-      proxy_url: 'https://media.discordapp.net/attachments/42/700/cat.png',
+  describe('radio_search', () => {
+    const ROCK = {
+      stationuuid: 'rock-1',
+      name: 'Classic Rock 109',
+      codec: 'MP3',
+      bitrate: 128,
+      countrycode: 'US',
+      tags: 'classic rock,rock',
+      votes: 5_000,
+      clickcount: 80,
     };
-    vi.stubGlobal('fetch', async () => new Response(new Uint8Array([137, 80, 78, 71])));
-    context = chatReply(fakeOpenAI({ respond: () => textResponse('Me when the build passes') }));
+    const fetchMock = vi.fn<typeof fetch>();
 
-    expect(await runCommandTool('caption', '{}', { ...context, image })).toEqual({
-      output: 'Me when the build passes',
-      files: [],
+    beforeEach(() => {
+      fetchMock.mockReset().mockImplementation(async () => Response.json([ROCK]));
+      vi.stubGlobal('fetch', fetchMock);
     });
-    expect(JSON.stringify(openai.calls[0]!.body)).toContain(image.url);
-  });
-});
 
-describe('runTool', () => {
-  const ROCK = {
-    stationuuid: 'rock-1',
-    name: 'Classic Rock 109',
-    codec: 'MP3',
-    bitrate: 128,
-    countrycode: 'US',
-    tags: 'classic rock,rock',
-    votes: 5_000,
-    clickcount: 80,
-  };
-  const fetchMock = vi.fn<typeof fetch>();
+    it('searches radio stations for the model', async () => {
+      const { output, files } = await chatTools.run(
+        'radio_search',
+        JSON.stringify({ query: ' classic rock ' }),
+        context,
+      );
 
-  beforeEach(() => {
-    fetchMock.mockReset().mockImplementation(async () => Response.json([ROCK]));
-    vi.stubGlobal('fetch', fetchMock);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it('searches radio stations for the model', async () => {
-    const { output, files } = await runTool(
-      'radio_search',
-      JSON.stringify({ query: ' classic rock ' }),
-      context,
-    );
-
-    expect(JSON.parse(output)).toEqual([
-      {
-        id: 'rock-1',
-        name: 'Classic Rock 109',
-        country: 'US',
-        quality: 'MP3 128 kbps',
-        tags: ['classic rock', 'rock'],
-        votes: 5_000,
-      },
-    ]);
-    expect(files).toEqual([]);
-    expect(new URL(String(fetchMock.mock.calls[0]![0])).searchParams.get('name')).toBe(
-      'classic rock',
-    );
-  });
-
-  it('says when no station matches', async () => {
-    fetchMock.mockImplementation(async () => Response.json([]));
-
-    expect(
-      await runTool('radio_search', JSON.stringify({ query: 'polka metal' }), context),
-    ).toEqual({ output: 'No stations matched "polka metal".', files: [] });
-  });
-
-  it('reports a search that fails', async () => {
-    fetchMock.mockImplementation(async () => new Response('Down', { status: 502 }));
-
-    expect(await runTool('radio_search', JSON.stringify({ query: 'jazz' }), context)).toEqual({
-      output: 'Error: the station search failed.',
-      files: [],
+      expect(JSON.parse(output)).toEqual([
+        {
+          id: 'rock-1',
+          name: 'Classic Rock 109',
+          country: 'US',
+          quality: 'MP3 128 kbps',
+          tags: ['classic rock', 'rock'],
+          votes: 5_000,
+        },
+      ]);
+      expect(files).toEqual([]);
+      expect(new URL(String(fetchMock.mock.calls[0]![0])).searchParams.get('name')).toBe(
+        'classic rock',
+      );
     });
-    expect(console.error).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: 'Chat radio search failed',
-        error: expect.objectContaining({ message: 'Radio Browser returned HTTP 502' }),
-      }),
-    );
+
+    it('says when no station matches', async () => {
+      fetchMock.mockImplementation(async () => Response.json([]));
+
+      expect(
+        await chatTools.run('radio_search', JSON.stringify({ query: 'polka metal' }), context),
+      ).toEqual({ output: 'No stations matched "polka metal".', files: [] });
+    });
+
+    it('reports a search that fails', async () => {
+      fetchMock.mockImplementation(async () => new Response('Down', { status: 502 }));
+
+      expect(
+        await chatTools.run('radio_search', JSON.stringify({ query: 'jazz' }), context),
+      ).toEqual({ output: 'Error: the station search failed.', files: [] });
+      expect(console.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Chat radio search failed',
+          error: expect.objectContaining({ message: 'Radio Browser returned HTTP 502' }),
+        }),
+      );
+    });
   });
 });

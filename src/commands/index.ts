@@ -7,7 +7,7 @@ import {
 } from 'discord-api-types/v10';
 import { caption } from './caption.ts';
 import { choose } from './choose.ts';
-import { reply, type MessageCommand, type SlashCommand } from './command.ts';
+import type { MessageCommand, SlashCommand } from './command.ts';
 import { conch } from './conch.ts';
 import { flip } from './flip.ts';
 import { edit, imagine } from './image.ts';
@@ -29,18 +29,12 @@ const help = {
           `- **${definition.name}** (right-click a message, then Apps): ${description}`,
       ),
     ];
-    return reply({ content: lines.join('\n') });
+    return { content: lines.join('\n') };
   },
 } satisfies SlashCommand;
 
 export const commands: SlashCommand[] = [conch, choose, caption, imagine, edit, flip, radio, help];
 export const messageCommands: MessageCommand[] = [mock];
-
-const commandsByName = new Map(commands.map((command) => [command.definition.name, command]));
-
-export function getCommand(name: string) {
-  return commandsByName.get(name);
-}
 
 export type CommandData =
   | APIChatInputApplicationCommandInteractionData

@@ -1,7 +1,6 @@
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
-  InteractionResponseType,
   type APIApplicationCommandInteractionDataOption,
   type APIAttachment,
   type APIChatInputApplicationCommandInteractionData,
@@ -85,8 +84,7 @@ afterEach(() => {
 
 async function expectImage(response: Awaited<ReturnType<typeof runImagine>>, quote: string) {
   expect(response).toEqual({
-    type: InteractionResponseType.ChannelMessageWithSource,
-    data: { content: quote, allowed_mentions: { parse: [] } },
+    content: quote,
     files: [expect.any(File)],
   });
   const file = response.files![0]!;
@@ -96,7 +94,7 @@ async function expectImage(response: Awaited<ReturnType<typeof runImagine>>, quo
 }
 
 describe('/imagine', () => {
-  it('generates an image and posts it under the prompt without pinging anyone', async () => {
+  it('generates an image and posts it under the prompt', async () => {
     const response = await runImagine([prompt('  a frog\n in a hat  ')]);
 
     await expectImage(response, '> a frog in a hat');

@@ -1,11 +1,11 @@
 import {
-  InteractionResponseType,
   MessageFlags,
   type APIUser,
   type GatewayMessageCreateDispatchData,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { addressesBot, replyToMessage, type ChatOptions } from '../src/chat/index.ts';
+import type { SlashCommand } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
@@ -364,7 +364,7 @@ describe('replyToMessage', () => {
 
   it('searches for a station, then plays its pick in the server it was asked in', async () => {
     const rock = {
-      stationuuid: 'rock-1',
+      stationuuid: 'd28420a4-eccf-47a2-ace1-088c7e7cb7e0',
       name: 'Classic Rock 109',
       codec: 'MP3',
       bitrate: 128,
@@ -373,20 +373,30 @@ describe('replyToMessage', () => {
       votes: 5_000,
       clickcount: 80,
     };
+    const streamUrl = 'http://stream.example.com/rock.mp3';
+    const play = vi.fn().mockResolvedValue(undefined);
+    const radioEnv = {
+      DISCORD_BOT_TOKEN: token,
+      RADIO_PLAYER: { getByName: vi.fn(() => ({ play })) },
+    } as unknown as CommandEnv;
     const otherwise = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation(async (url, init) =>
-      String(url).includes('radio-browser.info') ? Response.json([rock]) : otherwise(url, init),
-    );
-    const execute = vi.spyOn(radio, 'execute').mockResolvedValue({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: 'Playing **Classic Rock 109** in <#400>.' },
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/json/stations/search') return Response.json([rock]);
+      if (url.pathname === `/json/url/${rock.stationuuid}`) {
+        return Response.json({ ok: true, name: rock.name, url: streamUrl });
+      }
+      if (url.pathname === '/api/v10/guilds/1/voice-states/200') {
+        return Response.json({ channel_id: '400' });
+      }
+      return otherwise(input, init);
     });
     let searchResult = '';
     const rounds = [
       () => toolCalls(['radio_search', { query: 'classic rock' }]),
       (request: Request) => {
         searchResult = request.input.at(-1)!.output!;
-        return toolCalls(['radio_play', { station: 'rock-1' }]);
+        return toolCalls(['radio_play', { station: rock.stationuuid }]);
       },
       () => textResponse('Cranking up Classic Rock 109!'),
     ];
@@ -394,24 +404,16 @@ describe('replyToMessage', () => {
 
     await replyToMessage(
       { ...mention, content: `<@${BOT_ID}> find me a good classic rock station` },
-      options(),
+      options({ runner: createRunner(radioEnv, usage) }),
     );
 
     expect(JSON.parse(searchResult)).toEqual([
-      expect.objectContaining({ id: 'rock-1', name: 'Classic Rock 109', votes: 5_000 }),
+      expect.objectContaining({ id: rock.stationuuid, name: 'Classic Rock 109', votes: 5_000 }),
     ]);
-    expect(execute).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        name: 'radio',
-        options: [
-          expect.objectContaining({
-            name: 'play',
-            options: [expect.objectContaining({ value: 'rock-1' })],
-          }),
-        ],
-      }),
-      { env, signal: expect.any(AbortSignal), guildId: '1', userId: '200' },
-    );
+    expect(play).toHaveBeenCalledExactlyOnceWith('1', '400', {
+      name: 'Classic Rock 109',
+      url: streamUrl,
+    });
     expect(sentReply().content).toBe('Cranking up Classic Rock 109!\n-# used /radio play');
   });
 
@@ -442,14 +444,19 @@ describe('replyToMessage', () => {
   });
 
   it("replies with the command's result when the model adds no text after it", async () => {
-    vi.spyOn(radio, 'execute').mockResolvedValue({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: 'Playing **Classic Rock 109** in <#400>.' },
-    });
+    const stubRadio: SlashCommand = {
+      ...radio,
+      async execute() {
+        return { content: 'Playing **Classic Rock 109** in <#400>.' };
+      },
+    };
     respond = (request) =>
       answered(request) ? textResponse('') : toolCalls(['radio_play', { station: 'rock-1' }]);
 
-    await replyToMessage(mention, options());
+    await replyToMessage(
+      mention,
+      options({ runner: createRunner(env, usage, { commands: [stubRadio] }) }),
+    );
 
     expect(sentReply().content).toBe(
       'Playing **Classic Rock 109** in <#400>.\n-# used /radio play',
@@ -807,13 +814,21 @@ describe('Commands a Chat Reply runs', () => {
   });
 
   it('logs a Command that crashes once, as a failed Command, and tells the model it failed', async () => {
-    vi.spyOn(conchCommand, 'execute').mockRejectedValue(new Error('boom'));
+    const crashing: SlashCommand = {
+      ...conchCommand,
+      async execute() {
+        throw new Error('boom');
+      },
+    };
     respond = (request) =>
       answered(request)
         ? textResponse('The conch is broken')
         : toolCalls(['conch', { question: 'Is Overwatch good?' }]);
 
-    await replyToMessage(mention, options());
+    await replyToMessage(
+      mention,
+      options({ runner: createRunner(env, usage, { commands: [crashing] }) }),
+    );
 
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

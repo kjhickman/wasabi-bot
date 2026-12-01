@@ -2,7 +2,7 @@ import { ApplicationCommandOptionType, ApplicationCommandType } from 'discord-ap
 import { attachmentOption, download, MAX_UPLOAD_BYTES, stringOption } from '../discord.ts';
 import { log, preview } from '../log.ts';
 import { ModerationBlockedError } from '../openai.ts';
-import { CommandError, reply, type SlashCommand } from './command.ts';
+import { CommandError, type SlashCommand } from './command.ts';
 
 const IMAGE_OPTIONS = {
   size: 'auto',
@@ -85,9 +85,10 @@ export const edit = {
 async function respond(prompt: string, create: () => Promise<Uint8Array>) {
   try {
     const bytes = await create();
-    return reply({ content: `> ${prompt.replace(/\s+/g, ' ')}`, allowed_mentions: { parse: [] } }, [
-      new File([bytes], 'image.png', { type: 'image/png' }),
-    ]);
+    return {
+      content: `> ${prompt.replace(/\s+/g, ' ')}`,
+      files: [new File([bytes], 'image.png', { type: 'image/png' })],
+    };
   } catch (error) {
     if (error instanceof ModerationBlockedError) {
       throw new CommandError("OpenAI's safety filter blocked that. Try a different description.");

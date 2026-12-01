@@ -6,12 +6,12 @@ import {
   type APIAttachment,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from 'discord-api-types/v10';
+import type { SlashCommand } from '../commands/command.ts';
+import type { Runner } from '../commands/runner.ts';
 import { log, preview } from '../log.ts';
 import type { FunctionTool } from '../openai.ts';
-import type { Use } from '../usage.ts';
-import { commands } from '../commands/index.ts';
-import type { Admission, Runner } from '../commands/runner.ts';
 import { searchStations } from '../radio/stations.ts';
+import type { Use } from '../usage.ts';
 
 const JSON_TYPES: Partial<Record<ApplicationCommandOptionType, string>> = {
   [ApplicationCommandOptionType.String]: 'string',
@@ -32,6 +32,63 @@ interface Entry {
   description: string;
   options: APIApplicationCommandOption[];
   subcommand?: string;
+}
+
+interface OfferedEntry extends Entry {
+  command: SlashCommand;
+  tool: FunctionTool;
+}
+
+interface ToolResult {
+  output: string;
+  files: File[];
+  reply?: string;
+}
+
+export interface ToolContext {
+  runner: Runner;
+  use: Use;
+  userId: string;
+  guildId?: string | undefined;
+  image?: APIAttachment | undefined;
+  signal: AbortSignal;
+}
+
+const radioSearch: FunctionTool = {
+  type: 'function',
+  name: 'radio_search',
+  description:
+    'Search internet radio stations by name or genre, most played first. radio_play already takes a station name or genre and plays the most played match, so search only when someone wants to see the options, or radio_play could not find what they asked for. To play a result, pass its id as the station to radio_play.',
+  strict: true,
+  parameters: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'A station name or genre, like "classic rock"' },
+    },
+    required: ['query'],
+    additionalProperties: false,
+  },
+};
+
+export function createChatTools(commands: readonly SlashCommand[]) {
+  const offered: OfferedEntry[] = commands.flatMap((command) =>
+    offers(command.definition).map((entry) => ({ ...entry, command })),
+  );
+  const tools: FunctionTool[] = [...offered.map((entry) => entry.tool), radioSearch];
+
+  return {
+    tools,
+
+    commandLabel(name: string) {
+      const entry = offered.find((entry) => entry.name === name);
+      return entry && label(entry);
+    },
+
+    async run(name: string, json: string, context: ToolContext): Promise<ToolResult> {
+      if (name === radioSearch.name) return runRadioSearch(json, context.signal);
+      return runCommand(offered, name, json, context);
+    },
+  };
 }
 
 function entries(definition: Definition): Entry[] {
@@ -73,7 +130,7 @@ function tool({ name, description, options: all }: Entry): FunctionTool | undefi
   };
 }
 
-export function offers(definition: Definition) {
+function offers(definition: Definition) {
   if (definition.default_member_permissions != null) return [];
   return entries(definition).flatMap((entry) => {
     const offer = tool(entry);
@@ -81,54 +138,14 @@ export function offers(definition: Definition) {
   });
 }
 
-const offered = commands.flatMap((command) =>
-  offers(command.definition).map((entry) => ({ ...entry, command })),
-);
-
-export const commandTools = offered.map((entry) => entry.tool);
-
-const radioSearch: FunctionTool = {
-  type: 'function',
-  name: 'radio_search',
-  description:
-    'Search internet radio stations by name or genre, most played first. radio_play already takes a station name or genre and plays the most played match, so search only when someone wants to see the options, or radio_play could not find what they asked for. To play a result, pass its id as the station to radio_play.',
-  strict: true,
-  parameters: {
-    type: 'object',
-    properties: {
-      query: { type: 'string', description: 'A station name or genre, like "classic rock"' },
-    },
-    required: ['query'],
-    additionalProperties: false,
-  },
-};
-
-export const chatTools = [...commandTools, radioSearch];
-
-export function commandLabel(name: string) {
-  const entry = offered.find((entry) => entry.name === name);
-  return entry && label(entry);
-}
-
-function label({ command, subcommand }: (typeof offered)[number]) {
+function label({ command, subcommand }: OfferedEntry) {
   return [command.definition.name, subcommand].filter(Boolean).join(' ');
 }
 
-interface ToolResult {
-  output: string;
-  files: File[];
-  reply?: string;
-}
-
-export async function runTool(
-  name: string,
-  json: string,
-  context: ToolContext,
-): Promise<ToolResult> {
-  if (name !== radioSearch.name) return runCommandTool(name, json, context);
+async function runRadioSearch(json: string, signal: AbortSignal): Promise<ToolResult> {
   try {
     const query = (JSON.parse(json) as { query: string }).query.trim();
-    const stations = await searchStations(query, context.signal);
+    const stations = await searchStations(query, signal);
     const output = stations.length ? JSON.stringify(stations) : `No stations matched "${query}".`;
     return { output, files: [] };
   } catch (error) {
@@ -137,16 +154,8 @@ export async function runTool(
   }
 }
 
-export interface ToolContext {
-  runner: Runner;
-  use: Use;
-  userId: string;
-  guildId?: string | undefined;
-  image?: APIAttachment | undefined;
-  signal: AbortSignal;
-}
-
-export async function runCommandTool(
+async function runCommand(
+  offered: OfferedEntry[],
   name: string,
   json: string,
   { runner, use, userId, guildId, image, signal }: ToolContext,
@@ -156,12 +165,12 @@ export async function runCommandTool(
   if (!entry) return failure('unknown command.');
   const { command } = entry;
 
-  let admission: Admission;
+  let options: APIApplicationCommandInteractionDataBasicOption[];
   let replyWithResult: boolean;
   try {
     const args = JSON.parse(json) as Record<string, Value>;
     replyWithResult = args[REPLY_WITH_RESULT] === true;
-    const options: APIApplicationCommandInteractionDataBasicOption[] = [];
+    options = [];
     for (const option of entry.options) {
       if (isAttachment(option)) {
         if (image) {
@@ -187,31 +196,31 @@ export async function runCommandTool(
         value,
       } as APIApplicationCommandInteractionDataBasicOption);
     }
-    admission = runner.admit(
-      {
-        id: '0',
-        type: ApplicationCommandType.ChatInput,
-        name: command.definition.name,
-        options: entry.subcommand
-          ? [{ type: ApplicationCommandOptionType.Subcommand, name: entry.subcommand, options }]
-          : options,
-        ...(image && { resolved: { attachments: { [image.id]: image } } }),
-      },
-      { userId, guildId, cover: use },
-    );
   } catch (error) {
     const input = preview(json);
     log.error('Command failed', { command: `/${label(entry)}`, userId, guildId, error, input });
     return failure('the command failed.');
   }
-  if (!admission.ok) return failure(admission.reason);
-  const result = await admission.run(signal);
-  if (result.outcome === 'command_error') return failure(result.message);
-  if (result.outcome === 'error') return failure('the command failed.');
-  const { response } = result;
-  const files = command.textOnlyInChat ? [] : (response.files ?? []);
+
+  const run = await runner.run(
+    {
+      id: '0',
+      type: ApplicationCommandType.ChatInput,
+      name: command.definition.name,
+      options: entry.subcommand
+        ? [{ type: ApplicationCommandOptionType.Subcommand, name: entry.subcommand, options }]
+        : options,
+      ...(image && { resolved: { attachments: { [image.id]: image } } }),
+    },
+    { userId, guildId, cover: use },
+    { signal },
+  );
+  if (run.outcome === 'refused') return failure(run.reason);
+  if (run.outcome === 'command_error') return failure(run.message);
+  if (run.outcome === 'error') return failure('the command failed.');
+  const { content, files: commandFiles = [] } = run.result;
+  const files = command.textOnlyInChat ? [] : commandFiles;
   const note = files.length ? '\nThe image is attached to your reply.' : '';
-  const content = response.data.content ?? '';
   return {
     output: content + note,
     files,

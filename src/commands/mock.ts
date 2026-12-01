@@ -1,6 +1,6 @@
 import { ApplicationCommandType } from 'discord-api-types/v10';
 import { MAX_MESSAGE_LENGTH } from '../discord.ts';
-import { CommandError, reply, type MessageCommand } from './command.ts';
+import { CommandError, type MessageCommand } from './command.ts';
 
 export const mock = {
   definition: {
@@ -17,6 +17,6 @@ export const mock = {
     const mocked = text.replace(/\p{L}/gu, (letter) =>
       letters++ % 2 ? letter.toLowerCase() : letter.toUpperCase(),
     );
-    return reply({ content: mocked.slice(0, MAX_MESSAGE_LENGTH), allowed_mentions: { parse: [] } });
+    return { content: mocked.slice(0, MAX_MESSAGE_LENGTH) };
   },
 } satisfies MessageCommand;

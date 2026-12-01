@@ -1,7 +1,6 @@
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
-  InteractionResponseType,
   type APIApplicationCommandInteractionDataOption,
 } from 'discord-api-types/v10';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -33,11 +32,7 @@ describe('/choose', () => {
 
     expect(pick([option(1, 'Halo'), option(2, ' Minecraft '), option(3, 'Rocket League')])).toEqual(
       {
-        type: InteractionResponseType.ChannelMessageWithSource,
-        data: {
-          content: `Choosing between: Halo, Minecraft, Rocket League\nI choose **${choice}**!`,
-          allowed_mentions: { parse: [] },
-        },
+        content: `Choosing between: Halo, Minecraft, Rocket League\nI choose **${choice}**!`,
       },
     );
   });

@@ -1,8 +1,4 @@
-import {
-  ApplicationCommandType,
-  InteractionResponseType,
-  type APIMessage,
-} from 'discord-api-types/v10';
+import { ApplicationCommandType, type APIMessage } from 'discord-api-types/v10';
 import { describe, expect, it } from 'vite-plus/test';
 import { CommandError } from '../src/commands/command.ts';
 import { mock } from '../src/commands/mock.ts';
@@ -18,15 +14,12 @@ function run(content: string) {
 }
 
 describe('Mock', () => {
-  it('alternates the case of letters only, without pinging anyone', () => {
-    expect(run('hello, world! 123 émoji')).toEqual({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: 'HeLlO, wOrLd! 123 ÉmOjI', allowed_mentions: { parse: [] } },
-    });
+  it('alternates the case of letters only', () => {
+    expect(run('hello, world! 123 émoji')).toEqual({ content: 'HeLlO, wOrLd! 123 ÉmOjI' });
   });
 
   it('keeps the reply within a bot’s message limit', () => {
-    expect(run('a'.repeat(4_000)).data.content).toHaveLength(2_000);
+    expect(run('a'.repeat(4_000)).content).toHaveLength(2_000);
   });
 
   it.each(['', '   '])('rejects a message without text: %j', (content) => {

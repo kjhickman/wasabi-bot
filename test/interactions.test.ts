@@ -1,4 +1,5 @@
 import {
+  ApplicationCommandType,
   InteractionResponseType,
   InteractionType,
   MessageFlags,
@@ -6,10 +7,10 @@ import {
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { caption as captionCommand } from '../src/commands/caption.ts';
-import { reply } from '../src/commands/command.ts';
+import type { MessageCommand, SlashCommand } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
 import { mock as mockCommand } from '../src/commands/mock.ts';
-import { createRunner } from '../src/commands/runner.ts';
+import { createRunner, type CommandSet } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
 import { ModerationBlockedError } from '../src/openai.ts';
@@ -20,6 +21,7 @@ import { fakeOpenAI } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const env = {} as CommandEnv;
+const NO_MENTIONS = { parse: [] };
 const fetchMock = vi.fn<typeof fetch>();
 let sql: SqlStorage;
 let openai: ReturnType<typeof fakeOpenAI>;
@@ -58,8 +60,8 @@ function imagine(prompt: string) {
   );
 }
 
-function handle(command: APIInteraction, using = usage) {
-  return handleInteraction(command, { env, sql, runner: createRunner(env, using) });
+function handle(command: APIInteraction, using = usage, registry?: CommandSet) {
+  return handleInteraction(command, { sql, runner: createRunner(env, using, registry) });
 }
 
 function callbackCalls() {
@@ -104,7 +106,10 @@ describe('counting Uses for Slash Commands', () => {
     await handle(conch(user));
 
     expect(callbacks()).toEqual([
-      { type: InteractionResponseType.ChannelMessageWithSource, data: { content: 'Yes' } },
+      {
+        type: InteractionResponseType.ChannelMessageWithSource,
+        data: { content: 'Yes', allowed_mentions: NO_MENTIONS },
+      },
     ]);
     expect(openai.calls).toEqual([expect.objectContaining({ operation: 'decide' })]);
     expect(span('/conch')).toEqual({ outcome: 'ok', use: 'counted' });
@@ -138,6 +143,7 @@ describe('counting Uses for Slash Commands', () => {
     expect(edits()).toEqual([
       {
         content: "OpenAI's safety filter blocked that. Try a different description.",
+        allowed_mentions: NO_MENTIONS,
         attachments: [],
       },
     ]);
@@ -223,7 +229,11 @@ describe('counting Uses for Slash Commands', () => {
       { type: InteractionResponseType.DeferredChannelMessageWithSource },
     ]);
     expect(edits()).toEqual([
-      { content: 'Upload a PNG, JPEG, WebP, or GIF image to caption.', attachments: [] },
+      {
+        content: 'Upload a PNG, JPEG, WebP, or GIF image to caption.',
+        allowed_mentions: NO_MENTIONS,
+        attachments: [],
+      },
     ]);
     expect(span('/caption')).toEqual({ outcome: 'command_error', use: 'refunded' });
   });
@@ -324,9 +334,16 @@ describe('refusing Slash Commands', () => {
 
 describe('running Slash Commands', () => {
   it('logs a Command that crashes once', async () => {
-    vi.spyOn(conchCommand, 'execute').mockRejectedValue(new Error('boom'));
+    const crashing: SlashCommand = {
+      ...conchCommand,
+      async execute() {
+        throw new Error('boom');
+      },
+    };
 
-    await handle(conch({ guild_id: '300', member: { user: { id: '200' } } }));
+    await handle(conch({ guild_id: '300', member: { user: { id: '200' } } }), usage, {
+      commands: [crashing],
+    });
 
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -360,7 +377,10 @@ describe('running Slash Commands', () => {
     await handle(conch({ guild_id: '300', member: { user: { id: '200' } } }), failing);
 
     expect(callbacks()).toEqual([
-      { type: InteractionResponseType.ChannelMessageWithSource, data: { content: 'Yes' } },
+      {
+        type: InteractionResponseType.ChannelMessageWithSource,
+        data: { content: 'Yes', allowed_mentions: NO_MENTIONS },
+      },
     ]);
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -392,7 +412,7 @@ describe('running Slash Commands', () => {
     expect(edits()).toEqual([
       {
         content: '> a frog',
-        allowed_mentions: { parse: [] },
+        allowed_mentions: NO_MENTIONS,
         attachments: [{ id: 0, filename: 'image.png' }],
       },
     ]);
@@ -401,16 +421,17 @@ describe('running Slash Commands', () => {
 
   it('stops a deferred Command, without logging a crash, when Discord refuses "thinking"', async () => {
     fetchMock.mockImplementation(async () => new Response('Unknown interaction', { status: 404 }));
-    const execute = vi
-      .spyOn(captionCommand, 'execute')
-      .mockImplementation(
-        (_data, { signal }) =>
-          new Promise((_resolve, reject) =>
-            signal.addEventListener('abort', () => reject(signal.reason)),
-          ),
-      );
+    const execute = vi.fn(
+      (_data, { signal }: { signal: AbortSignal }) =>
+        new Promise<never>((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason)),
+        ),
+    );
+    const hanging: SlashCommand = { ...captionCommand, execute };
 
-    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }));
+    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }), usage, {
+      commands: [hanging],
+    });
 
     expect(execute).toHaveBeenCalledOnce();
     expect(edits()).toEqual([]);
@@ -423,14 +444,17 @@ describe('running Slash Commands', () => {
 
   it('stops a deferred Command, without logging a crash, when Discord can’t be reached', async () => {
     fetchMock.mockRejectedValue(new TypeError('Network connection lost'));
-    vi.spyOn(captionCommand, 'execute').mockImplementation(
-      (_data, { signal }) =>
+    const hanging: SlashCommand = {
+      ...captionCommand,
+      execute: (_data, { signal }: { signal: AbortSignal }) =>
         new Promise((_resolve, reject) =>
           signal.addEventListener('abort', () => reject(signal.reason)),
         ),
-    );
+    };
 
-    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }));
+    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }), usage, {
+      commands: [hanging],
+    });
 
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -440,6 +464,59 @@ describe('running Slash Commands', () => {
     );
     expect(span('/caption')).toEqual({ outcome: 'error', use: 'refunded' });
     expect(span('interaction /caption')).toMatchObject({ outcome: 'error' });
+  });
+
+  it('upgrades a dynamically deferred Command past the pre-ack timeout once it acknowledges', async () => {
+    let abortedAfterAck = true;
+    const slow: SlashCommand = {
+      definition: { name: 'slow', description: 'Slow.', type: ApplicationCommandType.ChatInput },
+      async execute(_data, { signal, acknowledge }) {
+        await acknowledge?.();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        abortedAfterAck = signal.aborted;
+        return { content: 'done' };
+      },
+    };
+    const almostLate = {
+      ...interaction({ user: { id: '200' } }, { name: 'slow' }),
+      id: snowflake(Date.now() - 2_180),
+    };
+
+    await handle(almostLate, usage, { commands: [slow] });
+
+    expect(abortedAfterAck).toBe(false);
+    expect(callbacks()).toEqual([
+      { type: InteractionResponseType.DeferredChannelMessageWithSource },
+    ]);
+    expect(edits()).toEqual([{ content: 'done', allowed_mentions: NO_MENTIONS, attachments: [] }]);
+    expect(span('interaction /slow')).toMatchObject({ deferred: true, outcome: 'ok' });
+  });
+
+  it('logs a dynamically deferred Command that crashes after the pre-ack window', async () => {
+    const slowCrash: SlashCommand = {
+      definition: { name: 'slow', description: 'Slow.', type: ApplicationCommandType.ChatInput },
+      async execute(_data, { acknowledge }) {
+        await acknowledge?.();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        throw new Error('boom after defer');
+      },
+    };
+    const almostLate = {
+      ...interaction({ user: { id: '200' } }, { name: 'slow' }),
+      id: snowflake(Date.now() - 2_180),
+    };
+
+    await handle(almostLate, usage, { commands: [slowCrash] });
+
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: 'Command failed',
+        command: '/slow',
+        error: expect.objectContaining({ message: 'boom after defer' }),
+      }),
+    );
+    expect(edits()).toEqual([]);
+    expect(span('interaction /slow')).toMatchObject({ outcome: 'error' });
   });
 });
 
@@ -454,7 +531,11 @@ describe('replying with files', () => {
     expect(body).toBeInstanceOf(FormData);
     expect(JSON.parse(body.get('payload_json') as string)).toEqual({
       type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: 'here', attachments: [{ id: 0, filename: 'cat.png' }] },
+      data: {
+        content: 'here',
+        allowed_mentions: NO_MENTIONS,
+        attachments: [{ id: 0, filename: 'cat.png' }],
+      },
     });
     const uploaded = body.get('files[0]') as File;
     expect(uploaded.name).toBe('cat.png');
@@ -464,15 +545,23 @@ describe('replying with files', () => {
   }
 
   it('uploads a Slash Command’s files through the callback, listed in its data, when it never deferred', async () => {
-    vi.spyOn(conchCommand, 'execute').mockResolvedValue(reply({ content: 'here' }, [image]));
+    const withImage: SlashCommand = {
+      ...conchCommand,
+      async execute() {
+        return { content: 'here', files: [image] };
+      },
+    };
 
-    await handle(conch({ user: { id: '200' } }));
+    await handle(conch({ user: { id: '200' } }), usage, { commands: [withImage] });
 
     await expectImageUploadedThroughCallback('interaction /conch');
   });
 
   it('uploads a Message Command’s files through the callback, listed in its data, when it never deferred', async () => {
-    vi.spyOn(mockCommand, 'execute').mockReturnValue(reply({ content: 'here' }, [image]));
+    const withImage: MessageCommand = {
+      ...mockCommand,
+      execute: () => ({ content: 'here', files: [image] }),
+    };
 
     await handle(
       interaction(
@@ -484,6 +573,8 @@ describe('replying with files', () => {
           resolved: { messages: { '800': { content: 'nice job' } } },
         },
       ),
+      usage,
+      { messageCommands: [withImage] },
     );
 
     await expectImageUploadedThroughCallback('interaction Mock');

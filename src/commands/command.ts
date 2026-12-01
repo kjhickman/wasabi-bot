@@ -1,13 +1,10 @@
-import {
-  InteractionResponseType,
-  type APIApplicationCommandAutocompleteInteraction,
-  type APIApplicationCommandOptionChoice,
-  type APIChatInputApplicationCommandInteractionData,
-  type APIInteractionResponseCallbackData,
-  type APIInteractionResponseChannelMessageWithSource,
-  type APIMessageApplicationCommandInteractionData,
-  type RESTPostAPIChatInputApplicationCommandsJSONBody,
-  type RESTPostAPIContextMenuApplicationCommandsJSONBody,
+import type {
+  APIApplicationCommandAutocompleteInteraction,
+  APIApplicationCommandOptionChoice,
+  APIChatInputApplicationCommandInteractionData,
+  APIMessageApplicationCommandInteractionData,
+  RESTPostAPIChatInputApplicationCommandsJSONBody,
+  RESTPostAPIContextMenuApplicationCommandsJSONBody,
 } from 'discord-api-types/v10';
 import type { CommandEnv } from '../env.ts';
 import type { OpenAIClient } from '../openai.ts';
@@ -15,10 +12,9 @@ import type { UsageKind } from '../usage.ts';
 
 export class CommandError extends Error {}
 
-export type CommandResponse = APIInteractionResponseChannelMessageWithSource & { files?: File[] };
-
-export function reply(data: APIInteractionResponseCallbackData, files?: File[]): CommandResponse {
-  return { type: InteractionResponseType.ChannelMessageWithSource, data, ...(files && { files }) };
+export interface CommandResult {
+  content: string;
+  files?: File[];
 }
 
 export interface CommandContext {
@@ -50,7 +46,7 @@ interface PlainSlashCommand extends SlashCommandBase {
   execute(
     data: APIChatInputApplicationCommandInteractionData,
     context: CommandContext,
-  ): CommandResponse | Promise<CommandResponse>;
+  ): CommandResult | Promise<CommandResult>;
 }
 
 interface ModelSlashCommand extends SlashCommandBase {
@@ -58,7 +54,7 @@ interface ModelSlashCommand extends SlashCommandBase {
   execute(
     data: APIChatInputApplicationCommandInteractionData,
     context: ModelCommandContext,
-  ): CommandResponse | Promise<CommandResponse>;
+  ): CommandResult | Promise<CommandResult>;
 }
 
 export type SlashCommand = PlainSlashCommand | ModelSlashCommand;
@@ -69,5 +65,5 @@ export interface MessageCommand {
   execute(
     data: APIMessageApplicationCommandInteractionData,
     context: CommandContext,
-  ): CommandResponse | Promise<CommandResponse>;
+  ): CommandResult | Promise<CommandResult>;
 }

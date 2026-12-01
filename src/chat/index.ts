@@ -7,8 +7,7 @@ import {
   type GatewayMessageCreateDispatchData,
   type RESTPostAPIChannelMessageJSONBody,
 } from 'discord-api-types/v10';
-import { systemPrompt } from './prompt.ts';
-import { chatTools, commandLabel, runTool, type ToolContext } from './tools.ts';
+import { createChatTools, type ToolContext } from './tools.ts';
 import {
   discordFetch,
   MAX_MESSAGE_LENGTH,
@@ -28,8 +27,7 @@ const REPLY_TIMEOUT_MS = 180_000;
 const RESPONSE_TIMEOUT_MS = 30_000;
 const TYPING_INTERVAL_MS = 8_000;
 const FAILURE_REPLY = "Sorry, I couldn't come up with a reply. Try again in a moment.";
-const TOOLS: Tool[] = [
-  ...chatTools,
+const HOSTED_TOOLS: Tool[] = [
   { type: 'web_search' },
   { type: 'code_interpreter', container: { type: 'auto' } },
 ];
@@ -141,7 +139,9 @@ async function reply(
 }
 
 async function generate(messages: Message[], conversation: Conversation) {
-  const { bot, dm, typing, use, signal } = conversation;
+  const { bot, dm, typing, runner, use, signal } = conversation;
+  const chatTools = createChatTools(runner.commands);
+  const tools: Tool[] = [...chatTools.tools, ...HOSTED_TOOLS];
   const instructions = systemPrompt(displayName(bot), dm);
   const input = messages.flatMap((message): ResponseInputItem[] => {
     const text = readable(message);
@@ -159,7 +159,7 @@ async function generate(messages: Message[], conversation: Conversation) {
       {
         instructions,
         input,
-        tools: TOOLS,
+        tools,
         tool_choice: round < MAX_TOOL_ROUNDS ? 'auto' : 'none',
         reasoning: { effort: 'none' },
         max_output_tokens: 500,
@@ -185,10 +185,10 @@ async function generate(messages: Message[], conversation: Conversation) {
     }, TYPING_INTERVAL_MS);
     const results = await Promise.all(
       calls.map(async (call) => {
-        const label = commandLabel(call.name);
+        const label = chatTools.commandLabel(call.name);
         if (label) used.add(label);
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(COMMAND_TIMEOUT_MS)]);
-        const result = await runTool(call.name, call.arguments, {
+        const result = await chatTools.run(call.name, call.arguments, {
           ...conversation,
           signal: deadline,
         });
@@ -234,4 +234,26 @@ function readable(message: Message) {
 
 function displayName(user: APIUser) {
   return user.global_name ?? user.username;
+}
+
+function systemPrompt(botName: string, dm: boolean) {
+  const { place, like, commands } = dm
+    ? { place: 'a Discord DM', like: 'a friend texting', commands: 'your own' }
+    : {
+        place: 'a Discord channel',
+        like: 'a regular member of the server',
+        commands: "this server's",
+      };
+  return [
+    `You are ${botName}, a bot chatting in ${place}.`,
+    `Be casual, friendly and concise, like ${like}: usually a sentence or two, and always under 1,500 characters.`,
+    'Each message from someone else starts with their name.',
+    'Reply to the last message, using earlier messages as context.',
+    'Write only your reply, without your name in front.',
+    "Search the web when the last message needs current or recent information, and use the python tool for math or data you'd otherwise work out in your head.",
+    "You can't share files or charts, but images your commands make are attached to your reply automatically.",
+    `Your other tools are ${commands} slash commands.`,
+    "Use one when someone asks for it or it clearly fits the last message, instead of doing its job yourself (for example, don't make a random pick yourself when a command can).",
+    'Only use commands for the last message, and report their results exactly.',
+  ].join(' ');
 }

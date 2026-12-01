@@ -2,7 +2,7 @@ import { ApplicationCommandOptionType, ApplicationCommandType } from 'discord-ap
 import { attachmentOption, download, MAX_MESSAGE_LENGTH, MAX_UPLOAD_BYTES } from '../discord.ts';
 import { log } from '../log.ts';
 import type { OpenAIClient } from '../openai.ts';
-import { CommandError, reply, type SlashCommand } from './command.ts';
+import { CommandError, type SlashCommand } from './command.ts';
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
@@ -48,9 +48,7 @@ export const caption = {
       ),
     ]);
     if (!file || !text) throw new CommandError("I couldn't think of a caption. Try again.");
-    return reply({ content: text.slice(0, MAX_MESSAGE_LENGTH), allowed_mentions: { parse: [] } }, [
-      file,
-    ]);
+    return { content: text.slice(0, MAX_MESSAGE_LENGTH), files: [file] };
   },
 } satisfies SlashCommand;
 

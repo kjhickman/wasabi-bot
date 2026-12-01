@@ -3,7 +3,7 @@ import {
   ApplicationCommandType,
   type APIApplicationCommandStringOption,
 } from 'discord-api-types/v10';
-import { CommandError, reply, type SlashCommand } from './command.ts';
+import { CommandError, type SlashCommand } from './command.ts';
 
 const MIN_OPTIONS = 2;
 const MAX_OPTIONS = 7;
@@ -34,9 +34,6 @@ export const choose = {
     }
 
     const choice = choices[Math.floor(Math.random() * choices.length)]!;
-    return reply({
-      content: `Choosing between: ${choices.join(', ')}\nI choose **${choice}**!`,
-      allowed_mentions: { parse: [] },
-    });
+    return { content: `Choosing between: ${choices.join(', ')}\nI choose **${choice}**!` };
   },
 } satisfies SlashCommand;

@@ -2,7 +2,7 @@ import { ApplicationCommandOptionType, ApplicationCommandType } from 'discord-ap
 import { stringOption } from '../discord.ts';
 import { log, preview } from '../log.ts';
 import type { OpenAIClient } from '../openai.ts';
-import { CommandError, reply, type SlashCommand } from './command.ts';
+import { CommandError, type SlashCommand } from './command.ts';
 
 const UNSURE_ANSWERS = ['Yes', 'No', "I don't think so", 'Maybe', 'Try asking again'];
 
@@ -35,12 +35,10 @@ export const conch = {
     } catch (error) {
       log.error('Conch command failed', { error, input: preview(question) });
     }
-    if (choice === 'yes') return reply({ content: 'Yes' });
-    if (choice === 'no') return reply({ content: 'No' });
+    if (choice === 'yes') return { content: 'Yes' };
+    if (choice === 'no') return { content: 'No' };
     if (choice === 'unsure') {
-      return reply({
-        content: UNSURE_ANSWERS[Math.floor(Math.random() * UNSURE_ANSWERS.length)]!,
-      });
+      return { content: UNSURE_ANSWERS[Math.floor(Math.random() * UNSURE_ANSWERS.length)]! };
     }
     throw new CommandError("The conch couldn't answer. Try again.");
   },

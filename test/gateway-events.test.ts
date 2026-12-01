@@ -108,7 +108,9 @@ describe('Gateway in workerd', () => {
 
     const state = await discordState();
     expect(state.decisions).toBe(1);
-    expect(state.callbacks).toEqual([{ type: 4, data: { content: 'Yes' } }]);
+    expect(state.callbacks).toEqual([
+      { type: 4, data: { content: 'Yes', allowed_mentions: { parse: [] } } },
+    ]);
   }, 15_000);
 
   it('answers the Mock message command', async () => {

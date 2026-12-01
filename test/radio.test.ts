@@ -79,7 +79,6 @@ function interaction(type: InteractionType, data: object) {
 function handle(command: APIInteraction) {
   const sql = sqlStorage();
   return handleInteraction(command, {
-    env,
     sql,
     runner: createRunner(env, createUsage(sql, undefined)),
   });
@@ -291,7 +290,7 @@ describe('/radio', () => {
     });
     expect(defer).toHaveBeenCalledOnce();
     expect(defer.mock.invocationCallOrder[0]).toBeLessThan(play.mock.invocationCallOrder[0]!);
-    expect(response.data).toEqual({ content: PLAYING, allowed_mentions: { parse: [] } });
+    expect(response).toEqual({ content: PLAYING });
   });
 
   it('looks up the voice channel and the station at the same time', async () => {
@@ -307,7 +306,7 @@ describe('/radio', () => {
     await vi.waitFor(() => expect(requested(`/json/url/${JAZZ.stationuuid}`)).toHaveLength(1));
     release();
 
-    expect((await playing).data.content).toBe(PLAYING);
+    expect((await playing).content).toBe(PLAYING);
   });
 
   it('escapes markdown in station names', async () => {
@@ -315,7 +314,7 @@ describe('/radio', () => {
 
     const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
-    expect(response.data.content).toBe('Playing **\\*Smooth\\* Jazz\\_FM** in <#400>.');
+    expect(response.content).toBe('Playing **\\*Smooth\\* Jazz\\_FM** in <#400>.');
   });
 
   it('asks the caller to join a voice channel first', async () => {
@@ -345,7 +344,7 @@ describe('/radio', () => {
     const response = await radio.execute(command('stop'), { ...caller, env, signal });
 
     expect(defer).not.toHaveBeenCalled();
-    expect(response.data.content).toBe(content);
+    expect(response.content).toBe(content);
   });
 
   it('only works in a server', async () => {
@@ -423,7 +422,7 @@ describe('/radio in Discord', () => {
     expect(callbacks()).toEqual([
       {
         type: InteractionResponseType.ChannelMessageWithSource,
-        data: { content: 'Stopped the radio.' },
+        data: { content: 'Stopped the radio.', allowed_mentions: { parse: [] } },
       },
     ]);
     expect(edits()).toEqual([]);
@@ -473,7 +472,7 @@ describe('/radio autocomplete', () => {
     expect(console.error).toHaveBeenCalledWith(
       expect.objectContaining({
         message: 'Autocomplete failed',
-        command: 'radio',
+        command: '/radio play',
         error: expect.objectContaining({ message: 'Radio Browser returned HTTP 502' }),
       }),
     );

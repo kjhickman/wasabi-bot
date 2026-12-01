@@ -9,7 +9,7 @@ import {
 import { discordFetch } from '../discord.ts';
 import type { Env } from '../env.ts';
 import { findStation, stationChoices } from '../radio/stations.ts';
-import { CommandError, reply, type SlashCommand } from './command.ts';
+import { CommandError, type SlashCommand } from './command.ts';
 
 export const radio = {
   definition: {
@@ -54,7 +54,7 @@ export const radio = {
     const player = env.RADIO_PLAYER.getByName(guildId);
     if (subcommand.name === 'stop') {
       const stopped = await player.stop();
-      return reply({ content: stopped ? 'Stopped the radio.' : "The radio isn't playing." });
+      return { content: stopped ? 'Stopped the radio.' : "The radio isn't playing." };
     }
 
     const input = subcommandOptions(data.options).find((option) => option.name === 'station');
@@ -65,10 +65,7 @@ export const radio = {
     await acknowledge?.();
     const reason = await player.play(guildId, channelId, station);
     if (reason) throw new CommandError(reason);
-    return reply({
-      content: `Playing **${escapeMarkdown(station.name)}** in <#${channelId}>.`,
-      allowed_mentions: { parse: [] },
-    });
+    return { content: `Playing **${escapeMarkdown(station.name)}** in <#${channelId}>.` };
   },
 } satisfies SlashCommand;
 

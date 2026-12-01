@@ -1,7 +1,6 @@
 import {
   ApplicationCommandOptionType,
   ApplicationCommandType,
-  InteractionResponseType,
   type APIApplicationCommandInteractionDataOption,
   type APIAttachment,
   type APIChatInputApplicationCommandInteractionData,
@@ -61,17 +60,13 @@ afterEach(() => {
 });
 
 describe('/caption', () => {
-  it('captions the image by URL without pinging anyone, re-posting a downloaded copy since slash command uploads are temporary', async () => {
+  it('captions the image by URL, re-posting a downloaded copy since slash command uploads are temporary', async () => {
     respond = () => textResponse('  When the code works on the first try  ');
 
     const response = await run();
 
     expect(response).toEqual({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: {
-        content: 'When the code works on the first try',
-        allowed_mentions: { parse: [] },
-      },
+      content: 'When the code works on the first try',
       files: [expect.any(File)],
     });
     const file = response.files![0]!;
@@ -98,7 +93,7 @@ describe('/caption', () => {
 
     const response = await run();
 
-    expect(response.data.content).toHaveLength(2_000);
+    expect(response.content).toHaveLength(2_000);
   });
 
   it.each([
