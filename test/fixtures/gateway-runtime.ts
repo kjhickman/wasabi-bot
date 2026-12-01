@@ -2,6 +2,7 @@ import { Log, LogLevel, Miniflare } from 'miniflare';
 import { build } from 'vite-plus';
 import { assert, expect, vi } from 'vite-plus/test';
 import type { Env } from '../../src/env.ts';
+import type { ResponseInputItem } from '../../src/openai.ts';
 
 let gatewayCode: string;
 let discordCode: string;
@@ -24,7 +25,7 @@ interface DiscordState {
   closeCodes: number[];
   commandSyncs: unknown[];
   historyReads: number;
-  responseInputs: unknown[][];
+  responseInputs: ResponseInputItem[][];
   voiceStateLookups: string[];
 }
 

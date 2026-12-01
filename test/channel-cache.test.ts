@@ -7,6 +7,7 @@ import { handleEvent, type EventContext } from '../src/gateway/events.ts';
 import { createUsage, type Usage } from '../src/usage.ts';
 import { postedReply } from './fixtures/messages.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
+import type { OpenAIClient, ResponseInputItem } from '../src/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const BOT_ID = '100';
@@ -33,7 +34,9 @@ function calls(path: string) {
 function requests() {
   return openai.calls
     .filter((call) => call.operation === 'respond')
-    .map((call) => (call.body as { input: { role?: string; content?: string }[] }).input);
+    .map(
+      (call) => (call.body as Parameters<OpenAIClient['respond']>[0]).input as ResponseInputItem[],
+    );
 }
 
 function message(id: string, content: string, author: APIUser = sam, channelId = '42') {
@@ -209,7 +212,9 @@ describe('a channel the Gateway has cached', () => {
     await first;
     await deliver('MESSAGE_CREATE', mention('20', 'and tacos?'));
 
-    expect(requests()[1]!.filter((item) => item.content === 'sam: late note')).toHaveLength(1);
+    expect(
+      requests()[1]!.filter((item) => 'content' in item && item.content === 'sam: late note'),
+    ).toHaveLength(1);
   });
 
   it('reads the history once when two Chat Replies arrive together in a cold channel', async () => {
