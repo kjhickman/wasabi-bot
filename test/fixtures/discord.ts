@@ -13,6 +13,24 @@ interface Options {
   voiceChannel: string | null;
 }
 
+async function messagePayload(request: Request) {
+  if (request.headers.get('Content-Type') === 'application/json') {
+    return { body: await request.json<unknown>(), files: [] };
+  }
+  const form = await request.formData();
+  const files = await Promise.all(
+    [...form.entries()]
+      .filter(([name]) => name.startsWith('files['))
+      .map(async ([name, file]) => ({
+        name,
+        filename: (file as File).name,
+        type: (file as File).type,
+        bytes: [...new Uint8Array(await (file as File).arrayBuffer())],
+      })),
+  );
+  return { body: JSON.parse(form.get('payload_json') as string) as unknown, files };
+}
+
 export class FakeDiscord extends DurableObject {
   private readonly sockets = new Set<WebSocket>();
   private readonly discoveryWaiters: (() => void)[] = [];
@@ -115,25 +133,9 @@ export class FakeDiscord extends DurableObject {
       });
     }
     if (url.pathname.endsWith('/messages/%40original')) {
-      const form = await request.formData();
-      const files = await Promise.all(
-        [...form.entries()]
-          .filter(([name]) => name.startsWith('files['))
-          .map(async ([name, file]) => ({
-            name,
-            filename: (file as File).name,
-            type: (file as File).type,
-            bytes: [...new Uint8Array(await (file as File).arrayBuffer())],
-          })),
-      );
+      const { body, files } = await messagePayload(request);
       const edits = this.ctx.storage.kv.get<unknown[]>('edits') ?? [];
-      edits.push({
-        method: request.method,
-        path: url.pathname,
-        body: JSON.parse(form.get('payload_json') as string),
-        files,
-        at: Date.now(),
-      });
+      edits.push({ method: request.method, path: url.pathname, body, files, at: Date.now() });
       this.ctx.storage.kv.put('edits', edits);
       return Response.json({ id: 'original' });
     }
@@ -148,7 +150,7 @@ export class FakeDiscord extends DurableObject {
     if (url.pathname.endsWith('/messages')) {
       if (request.method === 'GET') return Response.json([]);
       const replies = this.ctx.storage.kv.get<unknown[]>('replies') ?? [];
-      replies.push(JSON.parse((await request.formData()).get('payload_json') as string));
+      replies.push((await messagePayload(request)).body);
       this.ctx.storage.kv.put('replies', replies);
       return Response.json({ id: 'reply' });
     }

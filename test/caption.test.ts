@@ -30,7 +30,10 @@ let openai: ReturnType<typeof fakeOpenAI>;
 function run(
   options: APIApplicationCommandInteractionDataOption[] | null = [imageOption],
   attachments: Record<string, Partial<APIAttachment>> | null = { '700': attachment },
-  signal = new AbortController().signal,
+  {
+    signal = new AbortController().signal,
+    inChat = false,
+  }: { signal?: AbortSignal; inChat?: boolean } = {},
 ) {
   const data = {
     id: '1',
@@ -39,7 +42,7 @@ function run(
     ...(options && { options }),
     ...(attachments && { resolved: { attachments } }),
   } as APIChatInputApplicationCommandInteractionData;
-  return caption.execute(data, { env: {} as CommandEnv, signal, openai });
+  return caption.execute(data, { env: {} as CommandEnv, signal, openai, inChat });
 }
 
 beforeEach(() => {
@@ -86,6 +89,38 @@ describe('/caption', () => {
         }),
       },
     ]);
+  });
+
+  it('captions the image by URL from a chat reply without downloading it', async () => {
+    respond = () => textResponse('Me when the build passes');
+
+    const response = await run(undefined, undefined, { inChat: true });
+
+    expect(response).toEqual({ content: 'Me when the build passes', files: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(openai.calls).toEqual([
+      {
+        operation: 'respond',
+        body: expect.objectContaining({
+          input: [
+            {
+              role: 'user',
+              content: [{ type: 'input_image', image_url: url, detail: 'auto' }],
+            },
+          ],
+        }),
+      },
+    ]);
+  });
+
+  it('gives up on a failed caption from a chat reply without downloading the image', async () => {
+    respond = () => Promise.reject(new Error('Unauthorized'));
+
+    await expect(run(undefined, undefined, { inChat: true })).rejects.toEqual(failure);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: 'Caption failed', error: expect.anything() }),
+    );
   });
 
   it('keeps a long caption within Discord’s message limit', async () => {
@@ -174,7 +209,7 @@ describe('/caption', () => {
     const deadline = new AbortController();
     respond = () => new Promise(() => {});
 
-    const reply = run(undefined, undefined, deadline.signal);
+    const reply = run(undefined, undefined, { signal: deadline.signal });
     await vi.waitFor(() => expect(openai.calls).toHaveLength(1));
     deadline.abort();
 

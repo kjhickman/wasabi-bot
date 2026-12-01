@@ -116,7 +116,7 @@ function callbacks() {
 function edits() {
   return fetchMock.mock.calls
     .filter(([url]) => String(url).endsWith('/messages/%40original'))
-    .map(([, init]) => JSON.parse((init!.body as FormData).get('payload_json') as string));
+    .map(([, init]) => JSON.parse(init!.body as string));
 }
 
 let clock = Date.UTC(2026, 11, 1);
@@ -623,9 +623,7 @@ describe('/radio in Discord', () => {
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.DeferredChannelMessageWithSource },
     ]);
-    expect(edits()).toEqual([
-      { content: PLAYING, allowed_mentions: { parse: [] }, attachments: [] },
-    ]);
+    expect(edits()).toEqual([{ content: PLAYING, allowed_mentions: { parse: [] } }]);
   });
 
   it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
@@ -635,11 +633,7 @@ describe('/radio in Discord', () => {
 
     expect(requested('/api/v10/guilds/300/voice-states/200')).toEqual([]);
     expect(edits()).toEqual([
-      {
-        content: 'Playing **101 SMOOTH JAZZ** in <#401>.',
-        allowed_mentions: { parse: [] },
-        attachments: [],
-      },
+      { content: 'Playing **101 SMOOTH JAZZ** in <#401>.', allowed_mentions: { parse: [] } },
     ]);
   });
 
@@ -656,9 +650,7 @@ describe('/radio in Discord', () => {
     accepted.resolve();
     await running;
 
-    expect(edits()).toEqual([
-      { content: PLAYING, allowed_mentions: { parse: [] }, attachments: [] },
-    ]);
+    expect(edits()).toEqual([{ content: PLAYING, allowed_mentions: { parse: [] } }]);
   });
 
   describe('when Discord refuses "thinking"', () => {
@@ -777,9 +769,7 @@ describe('/radio autocomplete', () => {
       name: '101 SMOOTH JAZZ',
       url: JAZZ_STREAM,
     });
-    expect(edits()).toEqual([
-      { content: PLAYING, allowed_mentions: { parse: [] }, attachments: [] },
-    ]);
+    expect(edits()).toEqual([{ content: PLAYING, allowed_mentions: { parse: [] } }]);
   });
 
   it('suggests the same stations for the empty query without asking again', async () => {

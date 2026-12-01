@@ -72,10 +72,16 @@ function callbacks() {
   return callbackCalls().map(([, init]) => JSON.parse(init!.body as string));
 }
 
+function editRequests() {
+  return fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/messages/%40original'));
+}
+
 function edits() {
-  return fetchMock.mock.calls
-    .filter(([url]) => String(url).endsWith('/messages/%40original'))
-    .map(([, init]) => JSON.parse((init!.body as FormData).get('payload_json') as string));
+  return editRequests().map(([, init]) =>
+    init!.body instanceof FormData
+      ? JSON.parse(init!.body.get('payload_json') as string)
+      : JSON.parse(init!.body as string),
+  );
 }
 
 function span(name: string) {
@@ -144,7 +150,6 @@ describe('counting Uses for Slash Commands', () => {
       {
         content: "OpenAI's safety filter blocked that. Try a different description.",
         allowed_mentions: NO_MENTIONS,
-        attachments: [],
       },
     ]);
     expect(span('/imagine')).toEqual({ outcome: 'command_error', use: 'counted' });
@@ -232,7 +237,6 @@ describe('counting Uses for Slash Commands', () => {
       {
         content: 'Upload a PNG, JPEG, WebP, or GIF image to caption.',
         allowed_mentions: NO_MENTIONS,
-        attachments: [],
       },
     ]);
     expect(span('/caption')).toEqual({ outcome: 'command_error', use: 'refunded' });
@@ -487,7 +491,7 @@ describe('running Slash Commands', () => {
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.DeferredChannelMessageWithSource },
     ]);
-    expect(edits()).toEqual([{ content: 'done', allowed_mentions: NO_MENTIONS, attachments: [] }]);
+    expect(edits()).toEqual([{ content: 'done', allowed_mentions: NO_MENTIONS }]);
     expect(span('interaction /slow')).toMatchObject({ deferred: true, outcome: 'ok' });
   });
 
@@ -573,6 +577,35 @@ describe('replying with files', () => {
     );
 
     await expectImageUploadedThroughCallback('interaction Mock');
+  });
+});
+
+describe('encoding Discord payloads', () => {
+  it('sends a text-only deferred edit as JSON', async () => {
+    await handle(interaction({ user: { id: '200' } }, { name: 'caption' }));
+
+    const init = editRequests()[0]![1]!;
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
+    expect(init.body).not.toBeInstanceOf(FormData);
+    expect(edits()).toEqual([
+      {
+        content: 'Upload a PNG, JPEG, WebP, or GIF image to caption.',
+        allowed_mentions: NO_MENTIONS,
+      },
+    ]);
+  });
+
+  it('sends a deferred edit that carries a file as multipart', async () => {
+    await handle(imagine('a frog'));
+
+    expect(editRequests()[0]![1]!.body).toBeInstanceOf(FormData);
+    expect(edits()).toEqual([
+      {
+        content: '> a frog',
+        allowed_mentions: NO_MENTIONS,
+        attachments: [{ id: 0, filename: 'image.png' }],
+      },
+    ]);
   });
 });
 

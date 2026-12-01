@@ -31,6 +31,7 @@ export interface Caller {
   userId: string;
   guildId?: string | undefined;
   cover?: Use | undefined;
+  inChat?: boolean | undefined;
 }
 
 export interface Deferral {
@@ -76,7 +77,7 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
 
   function executeRun(
     data: CommandData,
-    { userId, guildId }: Caller,
+    { userId, guildId, inChat }: Caller,
     deferred: boolean,
     execute: Execute,
     options: RunOptions,
@@ -128,7 +129,14 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
       try {
         if (deferred && defer) startDefer();
         else arm(options.budgetMs);
-        const context = { env, signal, userId, guildId, ...(acknowledge && { acknowledge }) };
+        const context = {
+          env,
+          signal,
+          userId,
+          guildId,
+          ...(inChat && { inChat }),
+          ...(acknowledge && { acknowledge }),
+        };
         result = { outcome: 'ok', result: await execute(context), deferred: false };
       } catch (error) {
         if (error instanceof CommandError) {

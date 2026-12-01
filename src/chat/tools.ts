@@ -212,7 +212,7 @@ async function runCommand(
         : options,
       ...(image && { resolved: { attachments: { [image.id]: image } } }),
     },
-    { userId, guildId, cover: use },
+    { userId, guildId, cover: use, inChat: true },
     { signal },
   );
   if (run.outcome === 'refused') return failure(run.reason);

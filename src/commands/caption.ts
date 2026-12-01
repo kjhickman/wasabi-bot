@@ -24,7 +24,7 @@ export const caption = {
   kind: 'text',
   textOnlyInChat: true,
 
-  async execute(data, { openai, signal }) {
+  async execute(data, { openai, signal, inChat }) {
     const image = attachmentOption(data, 'image');
     if (!image?.content_type || !IMAGE_TYPES.has(image.content_type)) {
       throw new CommandError('Upload a PNG, JPEG, WebP, or GIF image to caption.');
@@ -35,11 +35,13 @@ export const caption = {
 
     const downloadFailed = new AbortController();
     const [file, text] = await Promise.all([
-      download(image, signal).catch((error: unknown) => {
-        log.error('Caption download failed', { error });
-        downloadFailed.abort();
-        return undefined;
-      }),
+      inChat
+        ? undefined
+        : download(image, signal).catch((error: unknown) => {
+            log.error('Caption download failed', { error });
+            downloadFailed.abort();
+            return undefined;
+          }),
       writeCaption(openai, image.url, AbortSignal.any([signal, downloadFailed.signal])).catch(
         (error: unknown) => {
           if (!downloadFailed.signal.aborted) log.error('Caption failed', { error });
@@ -47,8 +49,10 @@ export const caption = {
         },
       ),
     ]);
-    if (!file || !text) throw new CommandError("I couldn't think of a caption. Try again.");
-    return { content: text.slice(0, MAX_MESSAGE_LENGTH), files: [file] };
+    if (!text || (!inChat && !file)) {
+      throw new CommandError("I couldn't think of a caption. Try again.");
+    }
+    return { content: text.slice(0, MAX_MESSAGE_LENGTH), files: file ? [file] : [] };
   },
 } satisfies SlashCommand;
 

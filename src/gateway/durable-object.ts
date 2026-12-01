@@ -13,7 +13,7 @@ import { createRunner } from '../commands/runner.ts';
 import { discordFetch } from '../discord.ts';
 import { commandEnv, type Env } from '../env.ts';
 import { log } from '../log.ts';
-import { createOpenAI } from '../openai.ts';
+import { createOpenAI, type OpenAIClient } from '../openai.ts';
 import { migrate, prune } from '../storage.ts';
 import { createUsage } from '../usage.ts';
 import {
@@ -57,9 +57,11 @@ export class DiscordGateway extends DurableObject<Env> {
   private generation = 0;
   private lastEvent: string | null = null;
   private commandsError: string | null = null;
+  private readonly openai: OpenAIClient | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.openai = createOpenAI(env);
     this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
       started: env.GATEWAY_MODE === 'prod',
       stopAt: null,
@@ -221,7 +223,7 @@ export class DiscordGateway extends DurableObject<Env> {
   private eventContext(bot: APIUser): EventContext {
     const { sql } = this.ctx.storage;
     const env = commandEnv(this.env, (guildId, userId) => localVoiceChannel(sql, guildId, userId));
-    const usage = createUsage(sql, createOpenAI(this.env));
+    const usage = createUsage(sql, this.openai);
     return {
       bot,
       token: this.env.DISCORD_BOT_TOKEN ?? '',

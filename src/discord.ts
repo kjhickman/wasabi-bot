@@ -30,7 +30,12 @@ export async function responseDetails(response: Response) {
 
 type MessageBody = RESTPostAPIChannelMessageJSONBody | RESTPatchAPIWebhookWithTokenMessageJSONBody;
 
-export function multipartMessage(message: MessageBody, files: File[]) {
+export function messageRequest(message: MessageBody, files: File[]): RequestInit {
+  if (files.length) return { body: multipartMessage(message, files) };
+  return { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message) };
+}
+
+function multipartMessage(message: MessageBody, files: File[]) {
   return multipart({ ...message, attachments: attachments(files) }, files);
 }
 

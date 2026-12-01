@@ -22,6 +22,7 @@ export interface CommandContext {
   signal: AbortSignal;
   userId?: string | undefined;
   guildId?: string | undefined;
+  inChat?: boolean | undefined;
   acknowledge?(): Promise<void>;
   openai?: never;
 }

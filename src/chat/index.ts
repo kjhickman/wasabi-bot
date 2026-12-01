@@ -11,7 +11,7 @@ import { createChatTools, type ToolContext } from './tools.ts';
 import {
   discordFetch,
   MAX_MESSAGE_LENGTH,
-  multipartMessage,
+  messageRequest,
   responseDetails,
   snowflakeTime,
 } from '../discord.ts';
@@ -45,7 +45,7 @@ export interface ChatOptions {
 interface Conversation extends ToolContext {
   bot: APIUser;
   dm: boolean;
-  typing(): Promise<unknown>;
+  typing: Typing;
 }
 
 export function addressesBot(message: GatewayMessageCreateDispatchData, bot: APIUser) {
@@ -71,10 +71,11 @@ async function reply(
   };
   span.setAttributes({ ...context, dm, ageMs: Date.now() - snowflakeTime(message.id) });
   const messagesRoute = Routes.channelMessages(message.channel_id);
-  const typing = () =>
+  const typing = typingIndicator(() =>
     discordFetch(Routes.channelTyping(message.channel_id), { method: 'POST', token }).catch(
       () => undefined,
-    );
+    ),
+  );
   const send = async (content: string, files: File[] = []) => {
     const body = {
       content,
@@ -82,9 +83,10 @@ async function reply(
       allowed_mentions: { parse: [], replied_user: true },
       flags: MessageFlags.SuppressEmbeds,
     } satisfies RESTPostAPIChannelMessageJSONBody;
+    await typing.settle();
     const sent = await discordFetch(messagesRoute, {
       method: 'POST',
-      body: multipartMessage(body, files),
+      ...messageRequest(body, files),
       token,
     });
     if (!sent.ok) {
@@ -103,7 +105,7 @@ async function reply(
   const { use } = hold;
 
   const compose = async () => {
-    void typing();
+    typing.start();
     const response = await discordFetch(
       `${messagesRoute}?before=${message.id}&limit=${HISTORY_LIMIT - 1}`,
       { signal, token },
@@ -179,10 +181,7 @@ async function generate(messages: Message[], conversation: Conversation) {
       return { content: withNote(text, used), files };
     }
 
-    let typed = typing();
-    const keepTyping = setInterval(() => {
-      typed = typing();
-    }, TYPING_INTERVAL_MS);
+    const stopTyping = typing.keepAlive();
     const results = await Promise.all(
       calls.map(async (call) => {
         const label = chatTools.commandLabel(call.name);
@@ -196,9 +195,8 @@ async function generate(messages: Message[], conversation: Conversation) {
         if (label) lastResult = result.output;
         return { ...result, callId: call.call_id };
       }),
-    ).finally(() => clearInterval(keepTyping));
+    ).finally(stopTyping);
     if (results.every((result) => result.reply !== undefined)) {
-      await typed;
       return { content: withNote(results.map((result) => result.reply).join('\n'), used), files };
     }
     const outputs = results.map(({ callId, output }): ResponseInputItem => ({
@@ -215,6 +213,36 @@ async function generate(messages: Message[], conversation: Conversation) {
     input.push(...toolCalls, ...outputs);
   }
   throw new Error('OpenAI kept calling tools');
+}
+
+type Typing = ReturnType<typeof typingIndicator>;
+
+function typingIndicator(sendTyping: () => Promise<unknown>) {
+  let sentAt = -Infinity;
+  let inFlight: Promise<unknown> = Promise.resolve();
+  const send = () => {
+    sentAt = Date.now();
+    inFlight = sendTyping();
+  };
+  return {
+    start: send,
+    settle: () => inFlight,
+    keepAlive() {
+      if (Date.now() - sentAt >= TYPING_INTERVAL_MS) send();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const arm = () => {
+        timer = setTimeout(
+          () => {
+            send();
+            arm();
+          },
+          TYPING_INTERVAL_MS - (Date.now() - sentAt),
+        );
+      };
+      arm();
+      return () => clearTimeout(timer);
+    },
+  };
 }
 
 function withNote(text: string, used: Set<string>) {

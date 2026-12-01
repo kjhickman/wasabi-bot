@@ -1,4 +1,5 @@
 import {
+  ApplicationCommandType,
   MessageFlags,
   type APIUser,
   type GatewayMessageCreateDispatchData,
@@ -85,13 +86,16 @@ function requests() {
     .map((call) => call.body as Request);
 }
 
-function sentForm() {
+function sentPost() {
   const [post] = calls('/channels/42/messages').filter(([, init]) => init?.method === 'POST');
-  return post![1]!.body as FormData;
+  return post![1]!;
 }
 
 function sentReply() {
-  return JSON.parse(sentForm().get('payload_json') as string);
+  const { body } = sentPost();
+  return JSON.parse(
+    body instanceof FormData ? (body.get('payload_json') as string) : (body as string),
+  );
 }
 
 function options(extra: Partial<ChatOptions> = {}): ChatOptions {
@@ -195,8 +199,14 @@ describe('replyToMessage', () => {
       message_reference: { message_id: '9', fail_if_not_exists: false },
       allowed_mentions: { parse: [], replied_user: true },
       flags: MessageFlags.SuppressEmbeds,
-      attachments: [],
     });
+  });
+
+  it('posts a text-only reply as JSON rather than multipart', async () => {
+    await replyToMessage(mention, options());
+
+    expect(new Headers(sentPost().headers).get('Content-Type')).toBe('application/json');
+    expect(sentPost().body).not.toBeInstanceOf(FormData);
   });
 
   it('answers a DM that does not mention the bot with a plain message', async () => {
@@ -212,7 +222,6 @@ describe('replyToMessage', () => {
       content: 'Halo!',
       allowed_mentions: { parse: [], replied_user: true },
       flags: MessageFlags.SuppressEmbeds,
-      attachments: [],
     });
   });
 
@@ -281,7 +290,7 @@ describe('replyToMessage', () => {
       },
       { type: 'function_call_output', call_id: 'call_1', output: 'Yes' },
     ]);
-    expect(calls('/channels/42/typing')).toHaveLength(2);
+    expect(calls('/channels/42/typing')).toHaveLength(1);
     expect(sentReply().content).toBe(
       'Go with Overwatch, and the conch agrees!\n-# used /choose, /conch',
     );
@@ -336,6 +345,7 @@ describe('replyToMessage', () => {
     expect(sentReply().content).toBe(
       'Choosing between: WoW, Overwatch\nI choose **Overwatch**!\n-# used /choose',
     );
+    expect(typing).toBe(1);
     expect(typedBeforeReply).toBe(typing);
   });
 
@@ -478,7 +488,8 @@ describe('replyToMessage', () => {
       content: 'Here you go!\n-# used /imagine',
       attachments: [{ id: 0, filename: 'image.png' }],
     });
-    const file = sentForm().get('files[0]') as File;
+    expect(sentPost().body).toBeInstanceOf(FormData);
+    const file = (sentPost().body as FormData).get('files[0]') as File;
     expect(file.type).toBe('image/png');
     expect(await file.text()).toBe('image');
   });
@@ -677,17 +688,14 @@ describe('replyToMessage', () => {
       await replyToMessage(captionThis(extra), options());
 
       const url = `https://cdn.discordapp.com/attachments/42/${id}/${id}.png`;
-      expect(downloads()).toEqual([url]);
+      expect(downloads()).toEqual([]);
       expect(JSON.stringify(requests()[1]!.input)).toContain(url);
       expect(requests()[2]!.input.at(-1)).toMatchObject({
         type: 'function_call_output',
         output: 'Me when the build passes',
       });
-      expect(sentReply()).toMatchObject({
-        content: 'Me when the build passes\n-# used /caption',
-        attachments: [],
-      });
-      expect(sentForm().has('files[0]')).toBe(false);
+      expect(sentReply().content).toBe('Me when the build passes\n-# used /caption');
+      expect(new Headers(sentPost().headers).get('Content-Type')).toBe('application/json');
       expect(span('/caption')).toEqual({ outcome: 'ok', use: 'covered' });
       expect(usesLeft('text')).toBe(99);
     });
@@ -780,6 +788,58 @@ describe('replyToMessage', () => {
       outcome: 'ok',
     });
     expect(chatSpan().attributes['ageMs']).toBeGreaterThanOrEqual(2_000);
+  });
+});
+
+describe('typing indicator while a Chat Reply runs', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('refreshes the indicator 8 seconds after it started while a slow command runs', async () => {
+    let finish!: (result: { content: string }) => void;
+    const finished = new Promise<{ content: string }>((resolve) => (finish = resolve));
+    const slow: SlashCommand = {
+      definition: { name: 'wait', description: 'Waits.', type: ApplicationCommandType.ChatInput },
+      execute: () => finished,
+    };
+    respond = (request) =>
+      answered(request) ? textResponse('Waited it out') : toolCalls(['wait', {}]);
+
+    const reply = replyToMessage(
+      mention,
+      options({ runner: createRunner(env, usage, { commands: [slow] }) }),
+    );
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(calls('/channels/42/typing')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls('/channels/42/typing')).toHaveLength(2);
+    finish({ content: 'waited' });
+    await reply;
+
+    expect(sentReply().content).toBe('Waited it out\n-# used /wait');
+  });
+
+  it('refreshes the indicator when a tool round starts 8 seconds after the last request', async () => {
+    respond = (request) =>
+      answered(request)
+        ? textResponse('Overwatch it is')
+        : new Promise((resolve) =>
+            setTimeout(() => resolve(toolCalls(['choose', chooseArgs])), 8_000),
+          );
+
+    const reply = replyToMessage(mention, options());
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(calls('/channels/42/typing')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls('/channels/42/typing')).toHaveLength(2);
+    await reply;
+
+    expect(sentReply().content).toBe('Overwatch it is\n-# used /choose');
   });
 });
 

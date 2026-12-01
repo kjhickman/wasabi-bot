@@ -16,7 +16,7 @@ import { commandName } from '../commands/index.ts';
 import type { Runner } from '../commands/runner.ts';
 import {
   discordFetch,
-  multipartMessage,
+  messageRequest,
   multipartResponse,
   responseDetails,
   snowflakeTime,
@@ -141,7 +141,7 @@ async function answer(
         Routes.webhookMessage(interaction.application_id, interaction.token, '@original'),
         {
           method: 'PATCH',
-          body: multipartMessage({ content, allowed_mentions: NO_MENTIONS }, files),
+          ...messageRequest({ content, allowed_mentions: NO_MENTIONS }, files),
         },
       );
     } catch (error) {
