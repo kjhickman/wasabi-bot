@@ -49,7 +49,6 @@ export async function findStation(input: string, signal: AbortSignal): Promise<S
   let station: { ok: boolean; name: string; url: string } | undefined;
   try {
     const id = STATION_ID.test(input) ? input : (await mostPlayed(input, signal))?.stationuuid;
-    // Radio Browser counts a play each time an app asks for a station's URL this way.
     if (id) station = await radioBrowser(`/url/${id}`, signal);
   } catch (error) {
     log.error('Station lookup failed', { error, input: preview(input) });

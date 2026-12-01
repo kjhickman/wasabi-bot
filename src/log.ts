@@ -2,7 +2,6 @@ const MAX_INPUT_LENGTH = 200;
 
 type Fields = { error?: unknown } & Record<string, unknown>;
 
-// Workers Logs indexes the fields of a logged object, so each log is one object.
 export const log = {
   info: (message: string, fields?: Fields) => console.log(entry(message, fields)),
   warn: (message: string, fields?: Fields) => console.warn(entry(message, fields)),

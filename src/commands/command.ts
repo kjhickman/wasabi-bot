@@ -26,7 +26,6 @@ export interface CommandContext {
   signal: AbortSignal;
   userId?: string | undefined;
   guildId?: string | undefined;
-  // Acknowledges the interaction partway through a command. Chat Replies have nothing to acknowledge.
   acknowledge?(): Promise<void>;
   openai?: never;
 }

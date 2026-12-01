@@ -5,7 +5,6 @@ import {
   type APIChatInputApplicationCommandInteractionData,
 } from 'discord-api-types/v10';
 
-// Nitro members can send 4,000 characters, but bots are limited to 2,000.
 export const MAX_MESSAGE_LENGTH = 2_000;
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const DISCORD_EPOCH_MS = 1_420_070_400_000;
@@ -20,7 +19,6 @@ export function discordFetch(
 }
 
 export async function responseDetails(response: Response) {
-  // A body that can't be read shouldn't hide the status.
   const body = await response.text().catch(() => '');
   return { status: response.status, body: body.slice(0, 500) };
 }

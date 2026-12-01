@@ -33,7 +33,6 @@ export const caption = {
       throw new CommandError('That image is too big. Upload one under 10 MB.');
     }
 
-    // Slash command uploads are temporary, so keep a copy to re-post with the caption.
     const downloadFailed = new AbortController();
     const [file, text] = await Promise.all([
       download(image, signal).catch((error: unknown) => {

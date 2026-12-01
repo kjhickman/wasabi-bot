@@ -12,7 +12,6 @@ import {
 } from 'discord-api-types/v10';
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
-// Closing with 1000 ends the Discord session; any other code keeps it resumable.
 const END_SESSION_CLOSE_CODE = 1000;
 export const RESUMABLE_CLOSE_CODE = 3000;
 const INTENTS =

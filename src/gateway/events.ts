@@ -31,7 +31,6 @@ export async function handleEvent(packet: GatewayDispatchPayload, context: Event
   }
   if (packet.t === GatewayDispatchEvents.Ready) return clearVoiceStates(sql);
   if (packet.t === GatewayDispatchEvents.GuildCreate) {
-    // An unavailable guild comes without voice states and is sent again once it's back.
     const states = 'voice_states' in packet.d ? packet.d.voice_states : [];
     return replaceVoiceStates(sql, packet.d.id, states);
   }

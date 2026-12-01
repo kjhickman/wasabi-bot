@@ -76,7 +76,6 @@ function interaction(type: InteractionType, data: object) {
   } as unknown as APIInteraction;
 }
 
-// /radio declares no Kind, so it runs without a model provider.
 function handle(command: APIInteraction) {
   const sql = sqlStorage();
   return handleInteraction(command, {

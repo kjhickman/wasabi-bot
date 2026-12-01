@@ -106,7 +106,6 @@ function span(name: string) {
   return spans.find((span) => span.name === name)?.attributes;
 }
 
-// Holds Uses until the limit refuses, so it leaves none.
 function usesLeft(kind: UsageKind, userId = kyle.id) {
   let left = 0;
   while (usage.hold(kind, userId).ok) left++;

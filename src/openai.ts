@@ -33,7 +33,6 @@ export type DecideBody = Omit<DecisionCreateParams, 'model'>;
 export type GenerateImageBody = Omit<ImageGenerateParamsNonStreaming, 'model'>;
 export type EditImageBody = Omit<ImageEditParamsNonStreaming, 'model'>;
 
-// The only way to reach the model provider. It picks the model for each operation.
 export interface OpenAIClient {
   respond(body: RespondBody, options: CallOptions): Promise<ModelResponse>;
   decide(body: DecideBody, options: CallOptions): Promise<Decision>;
@@ -94,8 +93,6 @@ function sdkOptions({ signal, timeoutMs, retries }: CallOptions) {
 
 type Attributes = Record<string, string | number | undefined>;
 
-// Only a response says how it ended, so any other call that comes back has completed. A call
-// that rejects, or whose result can't be used, has failed.
 function traced<R, T>(
   name: string,
   model: string,

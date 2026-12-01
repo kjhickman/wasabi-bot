@@ -14,7 +14,6 @@ import {
 } from '@discordjs/voice';
 
 const PORT = 8080;
-// The Durable Object that started this container answers requests to this host.
 const CALLBACK_URL = 'http://player.internal';
 const READY_TIMEOUT_MS = 20_000;
 const AUDIO_TIMEOUT_MS = 15_000;
@@ -86,7 +85,6 @@ function join(guildId: string, channelId: string) {
   joined.subscribe(player);
   joined.on('stateChange', (from, to) => console.log(`Voice: ${from.status} -> ${to.status}`));
   joined.on('error', (error) => console.error('Voice error:', error.message));
-  // Being moved reconnects within a few seconds. Anything else that disconnects stops the radio.
   joined.on(VoiceConnectionStatus.Disconnected, async () => {
     try {
       await Promise.race([

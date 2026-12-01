@@ -139,7 +139,6 @@ export async function runTool(
 
 export interface ToolContext {
   runner: Runner;
-  // The Chat Reply's Use, which covers the Commands it runs of the same Kind.
   use: Use;
   userId: string;
   guildId?: string | undefined;
@@ -176,7 +175,6 @@ export async function runCommandTool(
       }
       const value = args[option.name];
       if (value == null) continue;
-      // Strict mode can't enforce string lengths, so check them the way Discord would.
       if (option.type === ApplicationCommandOptionType.String && typeof value === 'string') {
         const { min_length: min = 0, max_length: max = DISCORD_MAX_LENGTH } = option;
         if (value.length < min || value.length > max) {
@@ -202,8 +200,6 @@ export async function runCommandTool(
       { userId, guildId, cover: use },
     );
   } catch (error) {
-    // The runner logs a Command that fails once it's admitted, so log one that fails before
-    // then the same way.
     const input = preview(json);
     log.error('Command failed', { command: `/${label(entry)}`, userId, guildId, error, input });
     return failure('the command failed.');

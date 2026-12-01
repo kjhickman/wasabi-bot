@@ -34,7 +34,6 @@ function definition(extra: object) {
   } as RESTPostAPIChatInputApplicationCommandsJSONBody;
 }
 
-// A Chat Reply's context, holding its text Use with the model provider answering from `fake`.
 function chatReply(fake = fakeOpenAI()): ToolContext {
   openai = fake;
   const usage = createUsage(sqlStorage(), openai);

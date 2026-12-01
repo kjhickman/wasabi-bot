@@ -43,7 +43,6 @@ export class RadioPlayer extends DurableObject<Env> {
       ctx.storage.kv.put('playing', legacy);
       ctx.storage.kv.delete('session');
     }
-    // A deploy restarts the Durable Object but leaves its container running.
     if (ctx.container?.running) void ctx.blockConcurrencyWhile(() => this.watch());
   }
 
@@ -118,7 +117,6 @@ export class RadioPlayer extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(now + WATCHDOG_MS);
   }
 
-  // Plays that arrive together share one start, since a second start() would throw.
   private boot(guildId: string) {
     this.booting ??= this.startContainer(guildId).finally(() => {
       this.booting = undefined;
@@ -133,7 +131,6 @@ export class RadioPlayer extends DurableObject<Env> {
 
   private async launch(guildId: string) {
     const container = this.ctx.container!;
-    // Intercepts last until the container stops, so each new container gets its own.
     await container.interceptOutboundHttp(
       CALLBACK_HOST,
       this.ctx.exports.RadioCallback({ props: { guildId } }),
@@ -154,10 +151,7 @@ export class RadioPlayer extends DurableObject<Env> {
     }
   }
 
-  // Takes the guild rather than reading what's playing, since a failed start may have joined
-  // the channel before anything played.
   private async shutDown(guildId: string | undefined) {
-    // Forget what's playing first, so the container's exit doesn't leave a second time.
     this.ctx.storage.kv.delete('playing');
     await this.ctx.storage.deleteAlarm();
     const container = this.ctx.container!;

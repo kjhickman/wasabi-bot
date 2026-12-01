@@ -10,7 +10,6 @@ import { commandName, getCommand, messageCommands, type CommandData } from './in
 export interface Caller {
   userId: string;
   guildId?: string | undefined;
-  // A Chat Reply's Use, which covers the Commands it runs of the same Kind.
   cover?: Use | undefined;
 }
 
@@ -28,7 +27,6 @@ export type Admission =
   | { ok: false; refusal: 'unknown' | 'not_set_up' | 'limited'; reason: string };
 
 export interface Runner {
-  // Makes every refusal before anything is acknowledged.
   admit(data: CommandData, caller: Caller): Admission;
 }
 
@@ -56,7 +54,6 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
           if (error instanceof CommandError) {
             result = { outcome: 'command_error', message: error.message };
           } else {
-            // A Command stopped by its signal, like when Discord refuses "thinking", didn't crash.
             if (!signal.aborted) {
               const input = 'options' in data ? preview(JSON.stringify(data.options)) : undefined;
               log.error('Command failed', { command, userId, guildId, error, input });
@@ -94,7 +91,6 @@ export function createRunner(env: CommandEnv, usage: Usage): Runner {
       const { cover } = caller;
       let use: { openai: OpenAIClient; settle: Settle };
       if (cover?.kind === command.kind) {
-        // Whoever holds the covering Use settles it.
         use = { openai: cover.openai, settle: () => 'covered' };
       } else {
         const hold = usage.hold(command.kind, caller.userId);

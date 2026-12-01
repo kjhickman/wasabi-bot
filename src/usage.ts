@@ -10,9 +10,7 @@ export type UsageKind = keyof typeof LIMITS;
 
 export interface Use {
   kind: UsageKind;
-  // The first call that reaches it with a live signal counts the Use.
   openai: OpenAIClient;
-  // Refunds the Use if its client was never called, then closes the client.
   settle(): 'counted' | 'refunded';
 }
 

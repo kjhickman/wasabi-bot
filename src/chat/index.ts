@@ -152,8 +152,6 @@ async function generate(messages: Message[], conversation: Conversation) {
   });
   const used = new Set<string>();
   const files: File[] = [];
-  // The model sometimes says nothing after a command that did the job, like starting the
-  // radio, so the command's own result stands in for its reply.
   let lastResult: string | undefined;
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
@@ -200,7 +198,6 @@ async function generate(messages: Message[], conversation: Conversation) {
       }),
     ).finally(() => clearInterval(keepTyping));
     if (results.every((result) => result.reply !== undefined)) {
-      // A typing request that lands after the reply would show the bot typing again.
       await typed;
       return { content: withNote(results.map((result) => result.reply).join('\n'), used), files };
     }

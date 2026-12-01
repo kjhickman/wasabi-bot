@@ -57,8 +57,6 @@ async function answer(
     guildId: interaction.guild_id,
     userId: user?.id,
   };
-  // Discord allows 3 seconds from creation (encoded in the snowflake ID) to reply, and
-  // delivering the interaction uses some of them.
   const createdAt = snowflakeTime(interaction.id);
   const deadline = createdAt + RESPONSE_WINDOW_MS;
   const ageMs = Date.now() - createdAt;
@@ -86,8 +84,6 @@ async function answer(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(response),
-        // Discord rejects a reply that misses the window, but can take longer than the window
-        // to accept one, so only cut off a request that hangs.
         signal: AbortSignal.timeout(CALLBACK_TIMEOUT_MS),
       });
     } catch (error) {
@@ -128,7 +124,6 @@ async function answer(
     return;
   }
 
-  // A deferred reply's visibility is fixed when it is acknowledged, so flags can't change.
   const edit = async ({ files = [], data: { flags: _flags, ...message } }: CommandResponse) => {
     let edited: Response;
     try {
@@ -147,8 +142,6 @@ async function answer(
     return edited.ok;
   };
 
-  // Stopping the Command before it learns Discord refused "thinking" keeps the refusal from
-  // being logged as a crash.
   const refused = new AbortController();
   let acknowledgment: Promise<boolean> | undefined;
   const acknowledge = () =>

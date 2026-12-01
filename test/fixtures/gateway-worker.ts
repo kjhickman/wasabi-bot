@@ -3,7 +3,6 @@ import type { Env } from '../../src/env.ts';
 import { gateway as gatewayStub } from '../../src/gateway/stub.ts';
 
 export class TestGateway extends DiscordGateway {
-  // gateway.test.ts timings assume these.
   protected override readonly identifyCooldownMs = 1_000;
   protected override readonly retryBaseMs = 100;
   protected override readonly stagingTimeLimitMs = 1_500;

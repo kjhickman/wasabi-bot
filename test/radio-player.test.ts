@@ -30,7 +30,6 @@ class FakeContainer {
     this.running = true;
     this.exit = Promise.withResolvers<void>();
   });
-  // Locally, destroying a container reports it as killed.
   destroy = vi.fn(async () => this.crash(KILLED));
   monitor = vi.fn(() => this.exit.promise);
   setInactivityTimeout = vi.fn(async () => {});

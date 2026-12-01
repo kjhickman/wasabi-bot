@@ -7,7 +7,6 @@ const signal = new AbortController().signal;
 let openai: OpenAIClient;
 let answer: () => Response;
 
-// The SDK probes fetch with a data URL before its first upload.
 function requests() {
   return fetchMock.mock.calls.filter(([url]) => String(url) !== 'data:,');
 }

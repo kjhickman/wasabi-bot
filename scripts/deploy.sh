@@ -1,7 +1,4 @@
 #!/bin/sh
-# Builds and deploys Staging or Prod: `npm run deploy -- staging|prod`. CI runs it after
-# writing that environment's secrets to .dev.vars.<env>. VERSION names the deploy: CI sets
-# it to the Release's tag for Prod, and it defaults to the commit's short SHA.
 set -eu
 
 env="${1:-}"

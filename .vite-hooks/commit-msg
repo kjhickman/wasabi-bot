@@ -1,4 +1,3 @@
-# Commit messages are one line that starts in lowercase, at most 72 characters (aim for 50), with no body.
 msg=$(sed -e '/^# -\{24\} >8 -\{24\}$/,$d' -e '/^#/d' "$1")
 subject=$(printf '%s\n' "$msg" | sed -n '1p')
 body=$(printf '%s\n' "$msg" | sed '1d' | tr -d '[:space:]')

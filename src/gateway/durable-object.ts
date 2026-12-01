@@ -39,7 +39,6 @@ const COMMANDS = JSON.stringify(
 
 interface Lifecycle {
   started: boolean;
-  // When Staging's Gateway stops itself.
   stopAt: number | null;
   session: Session | null;
   retryAt: number;
@@ -51,7 +50,6 @@ interface Lifecycle {
 export class DiscordGateway extends DurableObject<Env> {
   protected readonly identifyCooldownMs: number = 6_000;
   protected readonly retryBaseMs: number = 1_000;
-  // Staging's Gateway stops itself this long after a start, so a forgotten one doesn't run all month.
   protected readonly stagingTimeLimitMs: number = 2 * 60 * 60 * 1_000;
   private lifecycle: Lifecycle;
   protected connection: GatewayConnection | undefined;
@@ -166,7 +164,6 @@ export class DiscordGateway extends DurableObject<Env> {
     }
   }
 
-  // When a Gateway started now would stop itself. Only Staging's has a time limit.
   private timeLimit() {
     return this.env.GATEWAY_MODE === 'staging' ? Date.now() + this.stagingTimeLimitMs : null;
   }

@@ -32,11 +32,9 @@ const defaults: Handlers = {
   editImage: () => new TextEncoder().encode('edited image'),
 };
 
-// An in-memory model provider that records each call and answers from its handlers.
 export function fakeOpenAI(handlers: Partial<Handlers> = {}) {
   const calls: Call[] = [];
   const operation = (name: Operation) => (body: unknown, options: CallOptions) => {
-    // A copy, since callers like the Chat Reply keep adding to the input they sent.
     calls.push({ operation: name, body: structuredClone(body) });
     const handler = (handlers[name] ?? defaults[name]) as (
       body: unknown,

@@ -1,6 +1,4 @@
 #!/bin/sh
-# Starts, stops or shows Staging's Gateway: `npm run staging -- start|stop|status`.
-# Reads GATEWAY_URL and GATEWAY_CONTROL_TOKEN from .env.staging.
 set -eu
 
 action="${1:-status}"

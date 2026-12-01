@@ -63,7 +63,6 @@
         "crons": ["*/15 * * * *"],
       },
     },
-    // Matches Prod, but its Gateway starts Stopped and stops itself 2 hours after a start.
     "staging": {
       "name": "discord-bot-staging",
       "workers_dev": true,
