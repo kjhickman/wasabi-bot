@@ -78,6 +78,7 @@ export class DiscordGateway extends DurableObject<Env> {
     const { retryAt, error } = this.lifecycle;
     return {
       mode: this.env.GATEWAY_MODE,
+      version: this.env.VERSION ?? null,
       started: this.lifecycle.started,
       connected: this.connection?.connected ?? false,
       retryAt: retryAt > Date.now() ? new Date(retryAt).toISOString() : null,

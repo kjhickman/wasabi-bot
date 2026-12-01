@@ -63,5 +63,31 @@
         "crons": ["*/15 * * * *"],
       },
     },
+    // Matches prod, but its Gateway starts Stopped. Start it only while testing.
+    "staging": {
+      "name": "discord-bot-staging",
+      "workers_dev": true,
+      "durable_objects": {
+        "bindings": [
+          { "name": "DISCORD_GATEWAY", "class_name": "DiscordGateway" },
+          { "name": "RADIO_PLAYER", "class_name": "RadioPlayer" },
+        ],
+        "code_update_strategy": { "mode": "immediate" },
+      },
+      "containers": [
+        {
+          "class_name": "RadioPlayer",
+          "image": "./voice/Dockerfile",
+          "instance_type": "standard-1",
+          "max_instances": 5,
+        },
+      ],
+      "vars": {
+        "GATEWAY_MODE": "staging",
+      },
+      "triggers": {
+        "crons": ["*/15 * * * *"],
+      },
+    },
   },
 }
