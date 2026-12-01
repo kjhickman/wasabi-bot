@@ -64,10 +64,10 @@ export const radio = {
       findStation(String(input?.value ?? '').trim(), signal),
     ]);
     const acknowledging = acknowledge?.();
-    const probing = guildRadio.isPlaying();
-    const starting = probing.then(() => guildRadio.play(guildId, channelId, station));
+    const wasPlaying = guildRadio.isPlaying();
+    const starting = wasPlaying.then(() => guildRadio.play(guildId, channelId, station));
     const stopIfStarted = async () => {
-      if (await probing) return;
+      if (await wasPlaying) return;
       await guildRadio
         .stop()
         .catch((error: unknown) => log.error('Radio cleanup failed', { guildId, error }));
