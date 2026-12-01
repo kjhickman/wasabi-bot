@@ -3,8 +3,6 @@ import { migrateUsage, pruneUsage } from './usage.ts';
 const SEEN_TTL_MS = 15 * 60 * 1_000;
 
 export function migrate(sql: SqlStorage) {
-  // `seen` replaced `interactions`. Its claims aren't worth keeping: the first deploy with
-  // `seen` starts a fresh Gateway session, and Discord replays events only on a resume.
   sql.exec('DROP TABLE IF EXISTS interactions');
   sql.exec('CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)');
   migrateUsage(sql);

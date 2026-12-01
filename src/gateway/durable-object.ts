@@ -71,12 +71,9 @@ export class DiscordGateway extends DurableObject<Env> {
       identifyAfter: 0,
       error: null,
     };
-    // Lifecycles saved before `enabled` was renamed `started` still say `enabled`.
     const { enabled, ...saved } = this.lifecycle as Lifecycle & { enabled?: boolean };
     if (enabled !== undefined) this.lifecycle = { ...saved, started: enabled };
-    // Lifecycles saved before the time limit existed have no `stopAt`; a Started one gets one now.
     this.lifecycle.stopAt ??= this.lifecycle.started ? this.timeLimit() : null;
-    // Sessions saved before they held the bot user can't tell chat who the bot is.
     if (this.lifecycle.session && !this.lifecycle.session.user) this.lifecycle.session = null;
     migrate(ctx.storage.sql);
   }
@@ -123,8 +120,6 @@ export class DiscordGateway extends DurableObject<Env> {
   }
 
   async ensureConnected() {
-    // An object left under an old name keeps waking on its alarm and would open a
-    // second Gateway connection, so it erases itself instead.
     if (this.ctx.id.name !== GATEWAY_NAME) {
       await this.ctx.storage.deleteAll();
       return this.status();

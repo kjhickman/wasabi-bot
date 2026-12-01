@@ -12,7 +12,6 @@ export class TestGateway extends DiscordGateway {
     this.ctx.abort('Test Gateway restart');
   }
 
-  // Lifecycles were saved this way before `enabled` was renamed `started`.
   saveLegacyLifecycle(): void {
     this.ctx.storage.kv.put('lifecycle', {
       enabled: true,

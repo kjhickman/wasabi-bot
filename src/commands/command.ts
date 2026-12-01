@@ -15,7 +15,6 @@ import type { UsageKind } from '../usage.ts';
 
 export class CommandError extends Error {}
 
-// Slash commands only upload files when deferred, since their replies are sent as edits.
 export type CommandResponse = APIInteractionResponseChannelMessageWithSource & { files?: File[] };
 
 export function reply(data: APIInteractionResponseCallbackData, files?: File[]): CommandResponse {

@@ -199,7 +199,6 @@ describe('RadioPlayer', () => {
     },
   );
 
-  // Radios that were playing before the rename saved this as `session`.
   it.each(['playing', 'session'])(
     'watches a container that kept running through a restart, saved as %s',
     async (key) => {

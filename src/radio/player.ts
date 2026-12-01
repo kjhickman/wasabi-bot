@@ -38,7 +38,6 @@ export class RadioPlayer extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // Radios that were playing before the rename saved this as `session`.
     const legacy = ctx.storage.kv.get<Playing>('session');
     if (legacy) {
       ctx.storage.kv.put('playing', legacy);

@@ -157,7 +157,6 @@ describe('pruneUsage', () => {
 
     pruneUsage(sql, now);
 
-    // Seen from just before the prune, the Uses it deleted would still count.
     clock = now - 1;
     expect(usage.hold('image', 'kyle')).toMatchObject({ ok: true });
     expect(usage.hold('image', 'sam')).toMatchObject({ ok: false, refusal: 'limited' });

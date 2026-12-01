@@ -121,7 +121,6 @@ async function answer(
     return;
   }
 
-  // Discord sends the user with every Command, either on its own or as a Guild member.
   const admission = runner.admit(data, { userId: user?.id ?? '', guildId: interaction.guild_id });
   if (!admission.ok) {
     span.setAttribute('outcome', admission.refusal);
