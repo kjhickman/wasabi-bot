@@ -525,6 +525,61 @@ describe('replyToMessage', () => {
     );
   });
 
+  it('asks Discord for the caller’s voice channel when the Gateway has no record of it', async () => {
+    const play = vi.fn().mockResolvedValue(undefined);
+    const isPlaying = vi.fn().mockResolvedValue(false);
+    const otherwise = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      new URL(String(input)).pathname === '/api/v10/guilds/1/voice-states/200'
+        ? Response.json({ channel_id: '400' })
+        : otherwise(input, init),
+    );
+    respond = () =>
+      toolCalls([
+        'radio_play',
+        { station: 'http://stream.example.com/rock.mp3', reply_with_result: true },
+      ]);
+
+    await replyToMessage(
+      mention,
+      options({ runner: createRunner(radioCommandEnv({ play, isPlaying }), usage) }),
+    );
+
+    expect(calls('/voice-states/')).toHaveLength(1);
+    expect(play).toHaveBeenCalledExactlyOnceWith('1', '400', {
+      name: 'stream.example.com',
+      url: 'http://stream.example.com/rock.mp3',
+    });
+  });
+
+  it('tells the model the caller must join a voice channel when Discord has no voice state for them', async () => {
+    const play = vi.fn().mockResolvedValue(undefined);
+    const isPlaying = vi.fn().mockResolvedValue(false);
+    const otherwise = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      new URL(String(input)).pathname === '/api/v10/guilds/1/voice-states/200'
+        ? new Response(null, { status: 404 })
+        : otherwise(input, init),
+    );
+    let toolOutput = '';
+    const rounds = [
+      () => toolCalls(['radio_play', { station: 'http://stream.example.com/rock.mp3' }]),
+      (request: Request) => {
+        toolOutput = request.input.at(-1)!.output!;
+        return textResponse('Join a voice channel first, then ask me again.');
+      },
+    ];
+    respond = (request) => rounds.shift()!(request);
+
+    await replyToMessage(
+      mention,
+      options({ runner: createRunner(radioCommandEnv({ play, isPlaying }), usage) }),
+    );
+
+    expect(toolOutput).toBe('Error: Join a voice channel first.');
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it('attaches images that commands make to the reply', async () => {
     respond = (request) =>
       answered(request)
