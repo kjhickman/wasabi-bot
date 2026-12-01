@@ -51,12 +51,17 @@ async function answer(
   span: Span,
 ) {
   const user = interaction.member?.user ?? interaction.user;
-  const context = {
+  const interactionFields = {
     command: name,
     interactionId: interaction.id,
     guildId: interaction.guild_id,
-    userId: user?.id,
   };
+  if (!user) {
+    span.setAttribute('outcome', 'no_user');
+    log.warn('Interaction arrived without a user', interactionFields);
+    return;
+  }
+  const context = { ...interactionFields, userId: user.id };
   const createdAt = snowflakeTime(interaction.id);
   const deadline = createdAt + RESPONSE_WINDOW_MS;
   const ageMs = Date.now() - createdAt;
@@ -123,7 +128,7 @@ async function answer(
     return;
   }
 
-  const admission = runner.admit(data, { userId: user?.id ?? '', guildId: interaction.guild_id });
+  const admission = runner.admit(data, { userId: user.id, guildId: interaction.guild_id });
   if (!admission.ok) {
     span.setAttribute('outcome', admission.refusal);
     await callback(ephemeral(admission.reason));

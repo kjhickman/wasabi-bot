@@ -1,4 +1,9 @@
-import { InteractionResponseType, MessageFlags, type APIInteraction } from 'discord-api-types/v10';
+import {
+  InteractionResponseType,
+  InteractionType,
+  MessageFlags,
+  type APIInteraction,
+} from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { caption as captionCommand } from '../src/commands/caption.ts';
 import { reply } from '../src/commands/command.ts';
@@ -37,6 +42,13 @@ function conch(user: object) {
     name: 'conch',
     options: [{ type: 3, name: 'question', value: 'Is the sky blue?' }],
   });
+}
+
+function autocomplete(fields: object, data: object) {
+  return {
+    ...interaction(fields, data),
+    type: InteractionType.ApplicationCommandAutocomplete,
+  } as unknown as APIInteraction;
 }
 
 function imagine(prompt: string) {
@@ -518,6 +530,40 @@ describe('tracing', () => {
     ]);
     expect(spans[0]!.attributes['ageMs']).toBeGreaterThanOrEqual(3_500);
   });
+});
+
+describe('skipping interactions without a user', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it.each([
+    ['a Slash Command', conch({ guild_id: '300' }), 'interaction /conch', '/conch'],
+    [
+      'an Autocomplete',
+      autocomplete({ guild_id: '300' }, { name: 'radio' }),
+      'autocomplete /radio',
+      '/radio',
+    ],
+  ])(
+    'skips, and warns about, %s with neither a member nor a user',
+    async (_, command, spanName, name) => {
+      await handle(command);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(openai.calls).toEqual([]);
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: 'Interaction arrived without a user',
+          command: name,
+          interactionId: expect.any(String),
+          guildId: '300',
+        }),
+      );
+      expect(spans.map((span) => span.name)).toEqual([spanName]);
+      expect(span(spanName)).toEqual({ outcome: 'no_user' });
+    },
+  );
 });
 
 describe('Commands without a Kind', () => {

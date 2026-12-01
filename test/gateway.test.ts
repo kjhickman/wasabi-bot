@@ -403,6 +403,7 @@ describe('Gateway in workerd', () => {
           type: 2,
           id: snowflake(),
           token: 'interaction-token',
+          user: { id: '400' },
           data: {
             type: 3,
             name: 'Mock',
