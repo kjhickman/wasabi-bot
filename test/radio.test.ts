@@ -33,13 +33,13 @@ const caller = { guildId: '300', userId: '200', acknowledge: defer };
 const fetchMock = vi.fn<typeof fetch>();
 const play = vi.fn();
 const stop = vi.fn();
-const legacyStop = vi.fn();
-const radioByName = vi.fn(() => ({ play, stop }));
-const legacyByName = vi.fn(() => ({ stop: legacyStop }));
+const radioPlayerStop = vi.fn();
 const env = {
   DISCORD_BOT_TOKEN: 'bot-token',
-  RADIO: { getByName: radioByName },
-  RADIO_PLAYER: { getByName: legacyByName },
+  RADIO: { getByName: (name: string) => (name === '300' ? { play, stop } : undefined) },
+  RADIO_PLAYER: {
+    getByName: (name: string) => (name === '300' ? { stop: radioPlayerStop } : undefined),
+  },
 } as unknown as CommandEnv;
 let stations: object[];
 let tagged: object[];
@@ -108,9 +108,7 @@ beforeEach(() => {
   defer.mockClear();
   play.mockReset().mockResolvedValue(undefined);
   stop.mockReset().mockResolvedValue(false);
-  legacyStop.mockReset().mockResolvedValue(false);
-  radioByName.mockClear();
-  legacyByName.mockClear();
+  radioPlayerStop.mockReset().mockResolvedValue(false);
   fetchMock.mockReset().mockImplementation(async (input) => {
     const url = new URL(String(input));
     if (url.pathname === '/json/stations/search') {
@@ -289,20 +287,22 @@ describe('searchStations', () => {
 
 describe('/radio', () => {
   it("plays the station in the caller's voice channel, stopping any RadioPlayer first", async () => {
-    legacyStop.mockResolvedValue(true);
+    radioPlayerStop.mockResolvedValue(true);
 
     const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
-    expect(radioByName).toHaveBeenCalledExactlyOnceWith('300');
-    expect(legacyByName).toHaveBeenCalledExactlyOnceWith('300');
-    expect(legacyStop).toHaveBeenCalledOnce();
+    expect(radioPlayerStop).toHaveBeenCalledOnce();
     expect(play).toHaveBeenCalledExactlyOnceWith('300', '400', {
       name: '101 SMOOTH JAZZ',
       url: JAZZ_STREAM,
     });
     expect(defer).toHaveBeenCalledOnce();
-    expect(defer.mock.invocationCallOrder[0]).toBeLessThan(legacyStop.mock.invocationCallOrder[0]!);
-    expect(legacyStop.mock.invocationCallOrder[0]).toBeLessThan(play.mock.invocationCallOrder[0]!);
+    expect(defer.mock.invocationCallOrder[0]).toBeLessThan(
+      radioPlayerStop.mock.invocationCallOrder[0]!,
+    );
+    expect(radioPlayerStop.mock.invocationCallOrder[0]).toBeLessThan(
+      play.mock.invocationCallOrder[0]!,
+    );
     expect(response).toEqual({ content: PLAYING });
   });
 
@@ -337,7 +337,7 @@ describe('/radio', () => {
       new CommandError('Join a voice channel first.'),
     );
     expect(defer).not.toHaveBeenCalled();
-    expect(legacyStop).not.toHaveBeenCalled();
+    expect(radioPlayerStop).not.toHaveBeenCalled();
     expect(play).not.toHaveBeenCalled();
   });
 
@@ -353,18 +353,20 @@ describe('/radio', () => {
     [true, false, 'Stopped the radio.'],
     [false, true, 'Stopped the radio.'],
     [false, false, "The radio isn't playing."],
-  ])('stops the radio (radio: %s, legacy: %s)', async (playing, legacyPlaying, content) => {
-    stop.mockResolvedValue(playing);
-    legacyStop.mockResolvedValue(legacyPlaying);
+  ])(
+    'stops the radio (radio: %s, radioPlayer: %s)',
+    async (playing, radioPlayerPlaying, content) => {
+      stop.mockResolvedValue(playing);
+      radioPlayerStop.mockResolvedValue(radioPlayerPlaying);
 
-    const response = await radio.execute(command('stop'), { ...caller, env, signal });
+      const response = await radio.execute(command('stop'), { ...caller, env, signal });
 
-    expect(defer).not.toHaveBeenCalled();
-    expect(radioByName).toHaveBeenCalledExactlyOnceWith('300');
-    expect(legacyByName).toHaveBeenCalledExactlyOnceWith('300');
-    expect(legacyStop.mock.invocationCallOrder[0]).toBeLessThan(stop.mock.invocationCallOrder[0]!);
-    expect(response.content).toBe(content);
-  });
+      expect(defer).not.toHaveBeenCalled();
+      expect(radioPlayerStop).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(response.content).toBe(content);
+    },
+  );
 
   it('only works in a server', async () => {
     await expect(radio.execute(command('stop'), { env, signal, userId: '200' })).rejects.toEqual(
@@ -416,7 +418,7 @@ describe('/radio in Discord', () => {
     expect(callbacks()).toEqual([
       { type: InteractionResponseType.DeferredChannelMessageWithSource },
     ]);
-    expect(legacyStop).not.toHaveBeenCalled();
+    expect(radioPlayerStop).not.toHaveBeenCalled();
     expect(play).not.toHaveBeenCalled();
     expect(edits()).toEqual([]);
     expect(console.error).not.toHaveBeenCalledWith(

@@ -71,14 +71,10 @@ export class Radio extends DurableObject<Env> {
     });
     const reason = response?.ok ? (await response.json<{ error?: string }>()).error : PLAY_FAILED;
     if (reason) {
-      await this.shutDown(guildId).catch(async () => {
-        this.save({ guildId, channelId, startedAt: this.playing?.startedAt ?? Date.now() });
-        await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
-      });
+      await this.shutDown(guildId).catch(() => this.scheduleWatchdog(guildId, channelId));
       return reason;
     }
-    this.save({ guildId, channelId, startedAt: this.playing?.startedAt ?? Date.now() });
-    await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
+    await this.scheduleWatchdog(guildId, channelId);
     return undefined;
   }
 
@@ -212,6 +208,11 @@ export class Radio extends DurableObject<Env> {
   private save(playing: Playing) {
     this.ctx.storage.kv.put('playing', playing);
   }
+
+  private async scheduleWatchdog(guildId: string, channelId: string) {
+    this.save({ guildId, channelId, startedAt: this.playing?.startedAt ?? Date.now() });
+    await this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
+  }
 }
 
 export class RadioPlayer extends DurableObject<Env> {
@@ -220,14 +221,7 @@ export class RadioPlayer extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     if (ctx.container?.running) {
-      const stopOnExit = () => {
-        if (this.stopping) return undefined;
-        return this.stop().catch((error: unknown) => {
-          log.error('RadioPlayer shutdown failed', { guildId: this.playing?.guildId, error });
-          if (this.playing) return this.ctx.storage.setAlarm(Date.now() + WATCHDOG_MS);
-          return undefined;
-        });
-      };
+      const stopOnExit = () => (this.stopping ? undefined : this.tryStop());
       this.ctx.waitUntil(ctx.container.monitor().then(stopOnExit, stopOnExit));
     }
   }
@@ -239,7 +233,11 @@ export class RadioPlayer extends DurableObject<Env> {
     return this.stopping;
   }
 
-  override async alarm() {
+  override alarm() {
+    return this.tryStop();
+  }
+
+  private async tryStop() {
     try {
       await this.stop();
     } catch (error) {

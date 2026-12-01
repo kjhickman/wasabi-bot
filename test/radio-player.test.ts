@@ -65,8 +65,8 @@ let kv: Map<string, unknown>;
 let alarm: number | null;
 let pending: Promise<unknown>[];
 
-function createRadio() {
-  const state = {
+function durableObjectState() {
+  return {
     container,
     exports: { RadioCallback: (options: object) => ({ callback: options }) },
     storage: {
@@ -84,31 +84,15 @@ function createRadio() {
     },
     waitUntil: (promise: Promise<unknown>) => pending.push(promise),
     blockConcurrencyWhile: (callback: () => Promise<unknown>) => callback(),
-  };
-  return new Radio(state as unknown as DurableObjectState, env);
+  } as unknown as DurableObjectState;
 }
 
-function createPlayer() {
-  const state = {
-    container,
-    exports: { RadioCallback: (options: object) => ({ callback: options }) },
-    storage: {
-      kv: {
-        get: (key: string) => kv.get(key),
-        put: (key: string, value: unknown) => kv.set(key, structuredClone(value)),
-        delete: (key: string) => kv.delete(key),
-      },
-      setAlarm: async (time: number) => {
-        alarm = time;
-      },
-      deleteAlarm: async () => {
-        alarm = null;
-      },
-    },
-    waitUntil: (promise: Promise<unknown>) => pending.push(promise),
-    blockConcurrencyWhile: (callback: () => Promise<unknown>) => callback(),
-  };
-  return new RadioPlayer(state as unknown as DurableObjectState, env);
+function createRadio() {
+  return new Radio(durableObjectState(), env);
+}
+
+function createRadioPlayer() {
+  return new RadioPlayer(durableObjectState(), env);
 }
 
 async function settle() {
@@ -344,9 +328,9 @@ describe('RadioPlayer', () => {
     container.start();
     kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
     alarm = Date.now();
-    const legacy = createPlayer();
+    const radioPlayer = createRadioPlayer();
 
-    await legacy.alarm();
+    await radioPlayer.alarm();
     await settle();
 
     expect(container.destroy).toHaveBeenCalledOnce();
@@ -359,11 +343,11 @@ describe('RadioPlayer', () => {
   it('never starts a container', async () => {
     kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
     alarm = Date.now();
-    const legacy = createPlayer();
+    const radioPlayer = createRadioPlayer();
     container.start.mockClear();
 
-    await legacy.alarm();
-    await legacy.stop();
+    await radioPlayer.alarm();
+    await radioPlayer.stop();
 
     expect(container.start).not.toHaveBeenCalled();
     expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
@@ -374,23 +358,23 @@ describe('RadioPlayer', () => {
     container.start();
     kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
     alarm = Date.now() + 30_000;
-    const legacy = createPlayer();
+    const radioPlayer = createRadioPlayer();
 
-    expect(await legacy.stop()).toBe(true);
+    expect(await radioPlayer.stop()).toBe(true);
     await settle();
 
     expect(container.destroy).toHaveBeenCalledOnce();
     expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
     expect(alarm).toBeNull();
     expect(console.error).not.toHaveBeenCalled();
-    expect(await legacy.stop()).toBe(false);
+    expect(await radioPlayer.stop()).toBe(false);
   });
 
   it('leaves the channel when its container exits on its own during cutover', async () => {
     container.start();
     kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
     alarm = Date.now() + 30_000;
-    createPlayer();
+    createRadioPlayer();
 
     container.crash();
     await settle();
@@ -407,9 +391,9 @@ describe('RadioPlayer', () => {
     alarm = Date.now();
     gatewayStub.updateVoiceState.mockResolvedValue(false);
     gatewayStub.status.mockResolvedValue({ started: true });
-    const legacy = createPlayer();
+    const radioPlayer = createRadioPlayer();
 
-    await legacy.alarm();
+    await radioPlayer.alarm();
     await settle();
 
     expect(container.running).toBe(false);

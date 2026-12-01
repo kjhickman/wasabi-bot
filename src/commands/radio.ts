@@ -51,13 +51,13 @@ export const radio = {
     if (!guildId || !userId || subcommand?.type !== ApplicationCommandOptionType.Subcommand) {
       throw new CommandError('Use /radio in a server.');
     }
-    const player = env.RADIO.getByName(guildId);
-    const legacy = env.RADIO_PLAYER.getByName(guildId);
+    const guildRadio = env.RADIO.getByName(guildId);
+    const radioPlayer = env.RADIO_PLAYER.getByName(guildId);
     if (subcommand.name === 'stop') {
-      const stoppedLegacy = await legacy.stop();
-      const stopped = await player.stop();
+      const stoppedRadioPlayer = await radioPlayer.stop();
+      const stopped = await guildRadio.stop();
       return {
-        content: stopped || stoppedLegacy ? 'Stopped the radio.' : "The radio isn't playing.",
+        content: stopped || stoppedRadioPlayer ? 'Stopped the radio.' : "The radio isn't playing.",
       };
     }
 
@@ -67,8 +67,8 @@ export const radio = {
       findStation(String(input?.value ?? '').trim(), signal),
     ]);
     await acknowledge?.();
-    await legacy.stop();
-    const reason = await player.play(guildId, channelId, station);
+    await radioPlayer.stop();
+    const reason = await guildRadio.play(guildId, channelId, station);
     if (reason) throw new CommandError(reason);
     return { content: `Playing **${escapeMarkdown(station.name)}** in <#${channelId}>.` };
   },
