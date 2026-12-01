@@ -43,6 +43,7 @@ interface Request {
   instructions: string;
   tools: { type: string; name?: string }[];
   tool_choice: string;
+  prompt_cache_key?: string;
 }
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -873,6 +874,27 @@ describe('replyToMessage', () => {
       outcome: 'ok',
     });
     expect(chatSpan().attributes['ageMs']).toBeGreaterThanOrEqual(2_000);
+  });
+});
+
+describe('prompt_cache_key on Chat Replies', () => {
+  it('sends one key for a channel on every model call, and another key for a different channel', async () => {
+    respond = (request) =>
+      answered(request) ? textResponse('Overwatch it is') : toolCalls(['choose', chooseArgs]);
+
+    await replyToMessage(mention, options());
+    await replyToMessage(
+      { ...mention, id: '400', channel_id: '43' } as unknown as GatewayMessageCreateDispatchData,
+      options(),
+    );
+
+    const [first, second, other, otherAgain] = requests().map(
+      (request) => request.prompt_cache_key,
+    );
+    expect(first).toEqual(expect.any(String));
+    expect(second).toBe(first);
+    expect(other).not.toBe(first);
+    expect(otherAgain).toBe(other);
   });
 });
 

@@ -47,6 +47,7 @@ export interface ChatOptions {
 interface Conversation extends ToolContext {
   bot: APIUser;
   dm: boolean;
+  channelId: string;
   typing: Typing;
 }
 
@@ -144,6 +145,7 @@ async function reply(
     return generate([...history, message], {
       bot,
       dm,
+      channelId: message.channel_id,
       typing,
       runner,
       use,
@@ -164,7 +166,7 @@ async function reply(
 }
 
 async function generate(messages: Message[], conversation: Conversation) {
-  const { bot, dm, typing, runner, use, signal } = conversation;
+  const { bot, dm, channelId, typing, runner, use, signal } = conversation;
   const chatTools = createChatTools(runner.commands);
   const tools: Tool[] = [...chatTools.tools, ...HOSTED_TOOLS];
   const instructions = systemPrompt(displayName(bot), dm);
@@ -188,6 +190,7 @@ async function generate(messages: Message[], conversation: Conversation) {
         tool_choice: round < MAX_TOOL_ROUNDS ? 'auto' : 'none',
         reasoning: { effort: 'none' },
         max_output_tokens: 500,
+        prompt_cache_key: `chat:${channelId}`,
       },
       { signal, timeoutMs: RESPONSE_TIMEOUT_MS },
     );
