@@ -33,6 +33,21 @@ jobs:
           - name: Build
             run: CLOUDFLARE_ENV=prod npx vp build
 
+  radio-image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Check whether the PR changes voice/
+        id: voice
+        run: git diff --quiet HEAD^1 HEAD -- voice || echo changed=true >> "$GITHUB_OUTPUT"
+      - name: Build the radio image
+        if: steps.voice.outputs.changed
+        run: docker build --platform linux/amd64 voice
+
   deploy-staging:
     if: github.ref == 'refs/heads/main'
     needs: verify
