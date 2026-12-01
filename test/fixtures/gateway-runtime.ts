@@ -23,6 +23,8 @@ interface DiscordState {
   callbackTimes: number[];
   closeCodes: number[];
   commandSyncs: unknown[];
+  historyReads: number;
+  responseInputs: unknown[][];
   voiceStateLookups: string[];
 }
 

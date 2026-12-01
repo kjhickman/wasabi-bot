@@ -1,5 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 
+const DISCORD_EPOCH_MS = 1_420_070_400_000n;
+
 interface Options {
   discoveryStatus: number;
   remaining: number;
@@ -68,6 +70,8 @@ export class FakeDiscord extends DurableObject {
         callbackTimes: this.ctx.storage.kv.get('callbackTimes') ?? [],
         closeCodes: this.ctx.storage.kv.get('closeCodes') ?? [],
         commandSyncs: this.ctx.storage.kv.get('commandSyncs') ?? [],
+        historyReads: this.ctx.storage.kv.get<number>('historyReads') ?? 0,
+        responseInputs: this.ctx.storage.kv.get<unknown[][]>('responseInputs') ?? [],
         voiceStateLookups: this.ctx.storage.kv.get('voiceStateLookups') ?? [],
         connections: [...this.sockets].filter((socket) => socket.readyState === WebSocket.OPEN)
           .length,
@@ -148,13 +152,30 @@ export class FakeDiscord extends DurableObject {
     }
     if (url.pathname.endsWith('/typing')) return new Response(null, { status: 204 });
     if (url.pathname.endsWith('/messages')) {
-      if (request.method === 'GET') return Response.json([]);
+      if (request.method === 'GET') {
+        this.ctx.storage.kv.put(
+          'historyReads',
+          (this.ctx.storage.kv.get<number>('historyReads') ?? 0) + 1,
+        );
+        return Response.json([]);
+      }
       const replies = this.ctx.storage.kv.get<unknown[]>('replies') ?? [];
-      replies.push((await messagePayload(request)).body);
+      const payload = (await messagePayload(request)).body as { content: string };
+      replies.push(payload);
       this.ctx.storage.kv.put('replies', replies);
-      return Response.json({ id: 'reply' });
+      return Response.json({
+        id: (((BigInt(Date.now()) - DISCORD_EPOCH_MS) << 22n) + BigInt(replies.length)).toString(),
+        channel_id: url.pathname.split('/').at(-2),
+        author: { id: '100', username: 'wasabibot', global_name: null },
+        content: payload.content,
+        mentions: [],
+        attachments: [],
+      });
     }
     if (url.pathname === '/v1/responses') {
+      const body = await request.json<{ input: unknown[] }>();
+      const inputs = this.ctx.storage.kv.get<unknown[][]>('responseInputs') ?? [];
+      this.ctx.storage.kv.put('responseInputs', [...inputs, body.input]);
       if (options.responseDelay)
         await new Promise((resolve) => setTimeout(resolve, options.responseDelay));
       return Response.json({

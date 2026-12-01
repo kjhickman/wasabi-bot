@@ -16,6 +16,7 @@ import {
   snowflakeTime,
 } from '../discord.ts';
 import type { Runner } from '../commands/runner.ts';
+import { compareSnowflakes, type ChannelCache } from '../gateway/channel-cache.ts';
 import { log, preview } from '../log.ts';
 import type { ResponseInputItem, Tool } from '../openai.ts';
 import type { Usage } from '../usage.ts';
@@ -39,6 +40,7 @@ export interface ChatOptions {
   token: string;
   usage: Usage;
   runner: Runner;
+  channelCache: ChannelCache;
   signal?: AbortSignal;
 }
 
@@ -59,7 +61,14 @@ export function replyToMessage(message: GatewayMessageCreateDispatchData, option
 
 async function reply(
   message: GatewayMessageCreateDispatchData,
-  { bot, token, usage, runner, signal = AbortSignal.timeout(REPLY_TIMEOUT_MS) }: ChatOptions,
+  {
+    bot,
+    token,
+    usage,
+    runner,
+    channelCache,
+    signal = AbortSignal.timeout(REPLY_TIMEOUT_MS),
+  }: ChatOptions,
   span: Span,
 ) {
   const dm = !message.guild_id;
@@ -91,8 +100,10 @@ async function reply(
     });
     if (!sent.ok) {
       log.error('Discord refused the chat reply', { ...context, ...(await responseDetails(sent)) });
+      return false;
     }
-    return sent.ok;
+    channelCache.record(await sent.json<APIMessage>());
+    return true;
   };
 
   const userId = message.author.id;
@@ -106,19 +117,31 @@ async function reply(
 
   const compose = async () => {
     typing.start();
-    const response = await discordFetch(
-      `${messagesRoute}?before=${message.id}&limit=${HISTORY_LIMIT - 1}`,
-      { signal, token },
-    );
-    if (!response.ok) {
-      log.warn('Chat history unavailable', { ...context, ...(await responseDetails(response)) });
+    const fetchRecent = async () => {
+      const response = await discordFetch(`${messagesRoute}?limit=${HISTORY_LIMIT}`, {
+        signal,
+        token,
+      });
+      if (!response.ok) {
+        log.warn('Chat history unavailable', { ...context, ...(await responseDetails(response)) });
+        return undefined;
+      }
+      return response.json<APIMessage[]>();
+    };
+    const recentHistory = async () => {
+      const cached = await channelCache.load(message.channel_id, message, fetchRecent);
+      return earlierThan(cached, message.id).slice(-(HISTORY_LIMIT - 1));
+    };
+    let history = await recentHistory();
+    const own = firstImage([message, message.referenced_message]);
+    let image = own ?? firstImage(history.toReversed());
+    if (!own && image && linkExpired(image.url)) {
+      channelCache.forget(message.channel_id);
+      history = await recentHistory();
+      image = firstImage(history.toReversed());
     }
-    const recent = response.ok ? await response.json<APIMessage[]>() : [];
-    const image = [message, message.referenced_message, ...recent]
-      .flatMap((source) => source?.attachments ?? [])
-      .find((attachment) => attachment.content_type?.startsWith('image/'));
-    span.setAttributes({ history: recent.length, image: image !== undefined });
-    return generate([...recent.toReversed(), message], {
+    span.setAttributes({ history: history.length, image: image !== undefined });
+    return generate([...history, message], {
       bot,
       dm,
       typing,
@@ -213,6 +236,21 @@ async function generate(messages: Message[], conversation: Conversation) {
     input.push(...toolCalls, ...outputs);
   }
   throw new Error('OpenAI kept calling tools');
+}
+
+function earlierThan(messages: APIMessage[], id: string) {
+  return messages.filter((earlier) => compareSnowflakes(earlier.id, id) < 0);
+}
+
+function firstImage(sources: (Pick<APIMessage, 'attachments'> | null | undefined)[]) {
+  return sources
+    .flatMap((source) => source?.attachments ?? [])
+    .find((attachment) => attachment.content_type?.startsWith('image/'));
+}
+
+function linkExpired(url: string) {
+  const expiry = new URL(url).searchParams.get('ex');
+  return expiry !== null && Number.parseInt(expiry, 16) * 1_000 <= Date.now();
 }
 
 type Typing = ReturnType<typeof typingIndicator>;

@@ -22,6 +22,7 @@ import {
   RESUMABLE_CLOSE_CODE,
   type Session,
 } from './connection.ts';
+import { ChannelCache } from './channel-cache.ts';
 import { asksBot, handleEvent, type EventContext } from './events.ts';
 import { gateway } from './stub.ts';
 import { countListeners, localVoiceChannel } from './voice-states.ts';
@@ -58,6 +59,7 @@ export class DiscordGateway extends DurableObject<Env> {
   private lastEvent: string | null = null;
   private commandsError: string | null = null;
   private readonly openai: OpenAIClient | undefined;
+  private readonly channelCache = new ChannelCache();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -184,6 +186,7 @@ export class DiscordGateway extends DurableObject<Env> {
     this.connecting = undefined;
     this.connection?.close(closeCode);
     this.connection = undefined;
+    this.channelCache.clear();
   }
 
   private retry() {
@@ -231,6 +234,7 @@ export class DiscordGateway extends DurableObject<Env> {
       sql,
       usage,
       runner: createRunner(env, usage),
+      channelCache: this.channelCache,
     };
   }
 

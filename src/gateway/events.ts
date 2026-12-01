@@ -21,10 +21,11 @@ export interface EventContext extends ChatOptions, InteractionOptions {
 }
 
 export async function handleEvent(packet: GatewayDispatchPayload, context: EventContext) {
-  const { bot, env, sql } = context;
+  const { bot, env, sql, channelCache } = context;
   if (packet.t === GatewayDispatchEvents.InteractionCreate) {
     return handleInteraction(packet.d, context);
   }
+  channelCache.apply(packet);
   if (
     packet.t === GatewayDispatchEvents.MessageCreate &&
     addressesBot(packet.d, bot) &&
@@ -32,7 +33,10 @@ export async function handleEvent(packet: GatewayDispatchPayload, context: Event
   ) {
     return replyToMessage(packet.d, context);
   }
-  if (packet.t === GatewayDispatchEvents.Ready) return clearVoiceStates(sql);
+  if (packet.t === GatewayDispatchEvents.Ready) {
+    channelCache.clear();
+    return clearVoiceStates(sql);
+  }
   if (packet.t === GatewayDispatchEvents.GuildCreate) {
     const states = 'voice_states' in packet.d ? packet.d.voice_states : [];
     return replaceVoiceStates(sql, packet.d.id, states);

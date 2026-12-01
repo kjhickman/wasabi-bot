@@ -11,6 +11,7 @@ import { conch as conchCommand } from '../src/commands/conch.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
+import { ChannelCache } from '../src/gateway/channel-cache.ts';
 import { localVoiceChannel, saveVoiceState } from '../src/gateway/voice-states.ts';
 import type { CallOptions, ModelResponse } from '../src/openai.ts';
 import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
@@ -50,6 +51,8 @@ let historyResponse: Response;
 let respond: (body: Request, options: CallOptions) => ModelResponse | Promise<ModelResponse>;
 let openai: ReturnType<typeof fakeOpenAI>;
 let usage: Usage;
+let channelCache: ChannelCache;
+let nextReplyId: number;
 
 function response(output: object[], extra: object = {}) {
   const text = output
@@ -100,7 +103,23 @@ function sentReply() {
 
 function options(extra: Partial<ChatOptions> = {}): ChatOptions {
   const using = extra.usage ?? usage;
-  return { bot, token, usage: using, runner: createRunner(env, using), ...extra };
+  return { bot, token, usage: using, runner: createRunner(env, using), channelCache, ...extra };
+}
+
+function postedReply(path: string, init: RequestInit) {
+  const payload = JSON.parse(
+    init.body instanceof FormData
+      ? (init.body.get('payload_json') as string)
+      : (init.body as string),
+  );
+  return {
+    id: String(nextReplyId++),
+    channel_id: path.split('/').at(-2),
+    author: bot,
+    content: payload.content,
+    mentions: [],
+    attachments: [],
+  };
 }
 
 function radioCommandEnv(guildRadio: object, radioPlayerStop = vi.fn().mockResolvedValue(false)) {
@@ -133,14 +152,17 @@ beforeEach(() => {
   sql = sqlStorage();
   spans.length = 0;
   historyResponse = Response.json([]);
+  channelCache = new ChannelCache();
+  nextReplyId = 10;
   respond = () => textResponse('Halo!');
-  fetchMock.mockImplementation(async (url) => {
+  fetchMock.mockImplementation(async (url, init) => {
     const path = String(url);
     if (path.endsWith('/typing')) return new Response(null, { status: 204 });
     if (path.startsWith('https://cdn.discordapp.com/')) {
       return new Response(new Uint8Array([137, 80, 78, 71]));
     }
-    if (path.includes('/messages?')) return historyResponse;
+    if (path.includes('/messages?')) return historyResponse.clone();
+    if (init?.method === 'POST') return Response.json(postedReply(path, init));
     return Response.json({ id: 'reply' });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -171,16 +193,19 @@ describe('addressesBot', () => {
 describe('replyToMessage', () => {
   it('sends recent history to the model in order and replies to the mention', async () => {
     historyResponse = Response.json([
-      { author: bot, content: 'Hi Sam!', mentions: [] },
-      { author: sam, content: `hey <@${BOT_ID}> and <@${kyle.id}>`, mentions: [bot, kyle] },
-      { author: kyle, content: '', mentions: [] },
+      { id: '3', author: bot, content: 'Hi Sam!', mentions: [] },
+      {
+        id: '2',
+        author: sam,
+        content: `hey <@${BOT_ID}> and <@${kyle.id}>`,
+        mentions: [bot, kyle],
+      },
+      { id: '1', author: kyle, content: '', mentions: [] },
     ]);
 
     await replyToMessage(mention, options());
 
-    const history = new URL(String(calls('/messages?')[0]![0]));
-    expect(history.pathname).toBe('/api/v10/channels/42/messages');
-    expect(history.searchParams.get('before')).toBe('9');
+    expect(calls('/messages?')).toHaveLength(1);
     expect(calls('/channels/42/typing')).toHaveLength(1);
     const [request] = requests();
     expect(request!.input).toEqual([
@@ -200,6 +225,29 @@ describe('replyToMessage', () => {
       allowed_mentions: { parse: [], replied_user: true },
       flags: MessageFlags.SuppressEmbeds,
     });
+  });
+
+  it('reads a channel’s history from Discord once, then reuses it on the next Chat Reply', async () => {
+    const later = { ...mention, id: '20', content: `<@${BOT_ID}> and tacos?` };
+
+    await replyToMessage(mention, options());
+    await replyToMessage(later as unknown as GatewayMessageCreateDispatchData, options());
+
+    expect(calls('/messages?')).toHaveLength(1);
+    expect(requests()).toHaveLength(2);
+  });
+
+  it('shows the model Wasabi’s own earlier reply on the next turn', async () => {
+    const later = { ...mention, id: '20', content: `<@${BOT_ID}> and tacos?` };
+
+    await replyToMessage(mention, options());
+    await replyToMessage(later as unknown as GatewayMessageCreateDispatchData, options());
+
+    expect(requests()[1]!.input).toEqual([
+      { role: 'user', content: 'Kyle: @WasabiBot what should we play?' },
+      { role: 'assistant', content: 'Halo!' },
+      { role: 'user', content: 'Kyle: @WasabiBot and tacos?' },
+    ]);
   });
 
   it('posts a text-only reply as JSON rather than multipart', async () => {
@@ -676,13 +724,14 @@ describe('replyToMessage', () => {
     ])('captions the image %s', async (_, extra, id) => {
       historyResponse = Response.json([
         {
+          id: '3',
           author: sam,
           content: 'notes',
           mentions: [],
           attachments: [attachment('doc', 'text/plain')],
         },
-        { author: sam, content: '', mentions: [], attachments: [attachment('new')] },
-        { author: kyle, content: '', mentions: [], attachments: [attachment('old')] },
+        { id: '2', author: sam, content: '', mentions: [], attachments: [attachment('new')] },
+        { id: '1', author: kyle, content: '', mentions: [], attachments: [attachment('old')] },
       ]);
 
       await replyToMessage(captionThis(extra), options());
@@ -698,6 +747,42 @@ describe('replyToMessage', () => {
       expect(new Headers(sentPost().headers).get('Content-Type')).toBe('application/json');
       expect(span('/caption')).toEqual({ outcome: 'ok', use: 'covered' });
       expect(usesLeft('text')).toBe(99);
+    });
+
+    describe('with the image link from channel history', () => {
+      const signed = (id: string, expires: number) => ({
+        ...attachment(id),
+        url: `https://cdn.discordapp.com/attachments/42/${id}/${id}.png?ex=${expires.toString(16)}&is=0&hm=0`,
+      });
+      const hourAgo = Math.floor(Date.now() / 1_000) - 3_600;
+      const hourAhead = Math.floor(Date.now() / 1_000) + 3_600;
+      const pastedImage = (expires: number) => [
+        { id: '2', author: sam, content: '', mentions: [], attachments: [signed('old', expires)] },
+      ];
+
+      it('reads the channel again when the cached image link has expired', async () => {
+        const reads = [pastedImage(hourAgo), pastedImage(hourAhead)];
+        const otherwise = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async (url, init) =>
+          String(url).includes('/messages?') ? Response.json(reads.shift()) : otherwise(url, init),
+        );
+
+        await replyToMessage(captionThis(), options());
+
+        expect(calls('/messages?')).toHaveLength(2);
+        expect(JSON.stringify(requests()[1]!.input)).toContain(`ex=${hourAhead.toString(16)}`);
+        expect(JSON.stringify(requests()[1]!.input)).not.toContain(`ex=${hourAgo.toString(16)}`);
+        expect(sentReply().content).toBe('Me when the build passes\n-# used /caption');
+      });
+
+      it('reuses the cached image while its link is still good', async () => {
+        historyResponse = Response.json(pastedImage(hourAhead));
+
+        await replyToMessage(captionThis(), options());
+
+        expect(calls('/messages?')).toHaveLength(1);
+        expect(JSON.stringify(requests()[1]!.input)).toContain(`ex=${hourAhead.toString(16)}`);
+      });
     });
 
     it('tells the model when there is no image to caption', async () => {
