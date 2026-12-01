@@ -60,8 +60,7 @@ export class DiscordGateway extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const stored = ctx.storage.kv.get<Lifecycle>('lifecycle');
-    this.lifecycle = stored ?? {
+    this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
       started: env.GATEWAY_MODE === 'prod',
       stopAt: null,
       session: null,
@@ -70,10 +69,6 @@ export class DiscordGateway extends DurableObject<Env> {
       identifyAfter: 0,
       error: null,
     };
-    if (stored?.stopAt === undefined) {
-      this.lifecycle.stopAt = this.lifecycle.started ? this.timeLimit() : null;
-      this.save();
-    }
     migrate(ctx.storage.sql);
   }
 

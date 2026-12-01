@@ -11,21 +11,6 @@ export class TestGateway extends DiscordGateway {
     this.ctx.abort('Test Gateway restart');
   }
 
-  saveLifecycleWithoutStopAt(started: boolean): void {
-    this.ctx.storage.kv.put('lifecycle', {
-      started,
-      session: null,
-      retryAt: 0,
-      failures: 0,
-      identifyAfter: 0,
-      error: null,
-    });
-  }
-
-  storedLifecycle() {
-    return this.ctx.storage.kv.get('lifecycle');
-  }
-
   zombie(): void {
     this.connection!.close(3010);
   }
@@ -62,12 +47,6 @@ export default {
       await gateway.failAlarm();
       return new Response(null, { status: 204 });
     }
-    if (path === '/_test/lifecycle-without-stop-at') {
-      const started = new URL(request.url).searchParams.get('started') === 'true';
-      await gateway.saveLifecycleWithoutStopAt(started);
-      return new Response(null, { status: 204 });
-    }
-    if (path === '/_test/stored-lifecycle') return Response.json(await gateway.storedLifecycle());
     if (path === '/_test/zombie') {
       await gateway.zombie();
       return new Response(null, { status: 204 });
