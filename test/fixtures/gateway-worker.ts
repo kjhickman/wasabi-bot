@@ -1,6 +1,21 @@
+import { DurableObject } from 'cloudflare:workers';
 import worker, { DiscordGateway } from '../../src/index.ts';
 import type { Env } from '../../src/env.ts';
 import { gateway as gatewayStub } from '../../src/gateway/stub.ts';
+
+export class FakeRadio extends DurableObject {
+  play() {
+    return undefined;
+  }
+
+  isPlaying() {
+    return false;
+  }
+
+  stop() {
+    return false;
+  }
+}
 
 export class TestGateway extends DiscordGateway {
   protected override readonly identifyCooldownMs = 1_000;

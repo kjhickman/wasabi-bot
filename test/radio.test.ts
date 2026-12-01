@@ -13,6 +13,7 @@ import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
+import { localVoiceChannel, saveVoiceState } from '../src/gateway/voice-states.ts';
 import { findStation, searchStations, stationChoices } from '../src/radio/stations.ts';
 import { createUsage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
@@ -47,10 +48,12 @@ const env = {
   RADIO_PLAYER: {
     getByName: (name: string) => (name === '300' ? { stop: radioPlayerStop } : undefined),
   },
+  localVoiceChannel: (guildId: string, userId: string) => localVoiceChannel(sql, guildId, userId),
 } as unknown as CommandEnv;
 let stations: object[];
 let tagged: object[];
 let voiceChannel: string | null;
+let sql: SqlStorage;
 let nextId = 0;
 
 function requested(path: string) {
@@ -98,7 +101,6 @@ function interaction(type: InteractionType, data: object) {
 }
 
 function handle(command: APIInteraction) {
-  const sql = sqlStorage();
   return handleInteraction(command, {
     sql,
     runner: createRunner(env, createUsage(sql, undefined)),
@@ -122,6 +124,7 @@ let clock = Date.UTC(2026, 11, 1);
 beforeEach(() => {
   clock += HOUR;
   vi.useFakeTimers({ toFake: ['Date'], now: clock });
+  sql = sqlStorage();
   stations = [JAZZ];
   tagged = [];
   voiceChannel = '400';
@@ -488,6 +491,32 @@ describe('/radio', () => {
     expect((await playing).content).toBe(PLAYING);
   });
 
+  it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
+    saveVoiceState(sql, '300', { user_id: '200', channel_id: '401' });
+
+    const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
+
+    expect(requested('/api/v10/guilds/300/voice-states/200')).toEqual([]);
+    expect(play).toHaveBeenCalledExactlyOnceWith('300', '401', {
+      name: '101 SMOOTH JAZZ',
+      url: JAZZ_STREAM,
+    });
+    expect(response).toEqual({ content: 'Playing **101 SMOOTH JAZZ** in <#401>.' });
+  });
+
+  it('asks Discord when the Gateway has no voice state for the caller in this server', async () => {
+    saveVoiceState(sql, '300', { user_id: '201', channel_id: '401' });
+    saveVoiceState(sql, '301', { user_id: '200', channel_id: '402' });
+
+    await radio.execute(playCommand('jazz'), { ...caller, env, signal });
+
+    expect(requested('/api/v10/guilds/300/voice-states/200')).toHaveLength(1);
+    expect(play).toHaveBeenCalledExactlyOnceWith('300', '400', {
+      name: '101 SMOOTH JAZZ',
+      url: JAZZ_STREAM,
+    });
+  });
+
   it('escapes markdown in station names', async () => {
     stations = [{ ...JAZZ, name: '*Smooth* Jazz_FM' }];
 
@@ -596,6 +625,21 @@ describe('/radio in Discord', () => {
     ]);
     expect(edits()).toEqual([
       { content: PLAYING, allowed_mentions: { parse: [] }, attachments: [] },
+    ]);
+  });
+
+  it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
+    saveVoiceState(sql, '300', { user_id: '200', channel_id: '401' });
+
+    await run('jazz');
+
+    expect(requested('/api/v10/guilds/300/voice-states/200')).toEqual([]);
+    expect(edits()).toEqual([
+      {
+        content: 'Playing **101 SMOOTH JAZZ** in <#401>.',
+        allowed_mentions: { parse: [] },
+        attachments: [],
+      },
     ]);
   });
 

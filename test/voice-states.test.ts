@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleEvent } from '../src/gateway/events.ts';
-import { countListeners } from '../src/gateway/voice-states.ts';
+import { countListeners, localVoiceChannel } from '../src/gateway/voice-states.ts';
 import { createUsage } from '../src/usage.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
@@ -63,6 +63,8 @@ describe('voice states', () => {
     await dispatch('VOICE_STATE_UPDATE', { guild_id: '300', user_id: '202', channel_id: null });
     expect(listeners()).toBe(0);
     expect(listeners('401')).toBe(1);
+    expect(localVoiceChannel(sql, '300', '201')).toBe('401');
+    expect(localVoiceChannel(sql, '300', '202')).toBeUndefined();
   });
 
   it.each([
@@ -78,6 +80,7 @@ describe('voice states', () => {
     await event();
 
     expect(listeners()).toBe(0);
+    expect(localVoiceChannel(sql, '300', '201')).toBeUndefined();
   });
 });
 

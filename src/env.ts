@@ -12,10 +12,15 @@ export interface Env {
   OPENAI_API_KEY?: string;
 }
 
-export type CommandEnv = Omit<Env, 'OPENAI_API_KEY'>;
+export type CommandEnv = Omit<Env, 'OPENAI_API_KEY'> & {
+  localVoiceChannel(guildId: string, userId: string): string | undefined;
+};
 
-export function commandEnv({ OPENAI_API_KEY: _key, ...env }: Env): CommandEnv {
-  return env;
+export function commandEnv(
+  { OPENAI_API_KEY: _key, ...env }: Env,
+  localVoiceChannel: CommandEnv['localVoiceChannel'],
+): CommandEnv {
+  return { ...env, localVoiceChannel };
 }
 
 declare global {

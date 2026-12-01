@@ -24,6 +24,16 @@ export function saveVoiceState(sql: SqlStorage, guildId: string, state: VoiceSta
   }
 }
 
+export function localVoiceChannel(sql: SqlStorage, guildId: string, userId: string) {
+  return sql
+    .exec<{ channel_id: string }>(
+      'SELECT channel_id FROM voice_states WHERE guild_id = ? AND user_id = ?',
+      guildId,
+      userId,
+    )
+    .toArray()[0]?.channel_id;
+}
+
 export function countListeners(sql: SqlStorage, guildId: string, channelId: string, botId: string) {
   return sql
     .exec<{ count: number }>(

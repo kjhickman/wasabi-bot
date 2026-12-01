@@ -24,7 +24,7 @@ import {
 } from './connection.ts';
 import { asksBot, handleEvent, type EventContext } from './events.ts';
 import { gateway } from './stub.ts';
-import { countListeners } from './voice-states.ts';
+import { countListeners, localVoiceChannel } from './voice-states.ts';
 
 const WATCHDOG_MS = 30_000;
 const MAX_BACKOFF_MS = 5 * 60 * 1_000;
@@ -220,7 +220,7 @@ export class DiscordGateway extends DurableObject<Env> {
 
   private eventContext(bot: APIUser): EventContext {
     const { sql } = this.ctx.storage;
-    const env = commandEnv(this.env);
+    const env = commandEnv(this.env, (guildId, userId) => localVoiceChannel(sql, guildId, userId));
     const usage = createUsage(sql, createOpenAI(this.env));
     return {
       bot,

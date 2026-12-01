@@ -7,7 +7,7 @@ import {
   type RESTGetAPIGuildVoiceStateUserResult,
 } from 'discord-api-types/v10';
 import { discordFetch } from '../discord.ts';
-import type { Env } from '../env.ts';
+import type { CommandEnv } from '../env.ts';
 import { log } from '../log.ts';
 import { findStation, stationChoices } from '../radio/stations.ts';
 import { CommandError, type SlashCommand } from './command.ts';
@@ -98,7 +98,9 @@ function subcommandOptions(options: APIApplicationCommandInteractionDataOption[]
     : [];
 }
 
-async function voiceChannel(env: Env, guildId: string, userId: string, signal: AbortSignal) {
+async function voiceChannel(env: CommandEnv, guildId: string, userId: string, signal: AbortSignal) {
+  const local = env.localVoiceChannel(guildId, userId);
+  if (local) return local;
   const response = await discordFetch(Routes.guildVoiceState(guildId, userId), {
     token: env.DISCORD_BOT_TOKEN ?? '',
     signal,

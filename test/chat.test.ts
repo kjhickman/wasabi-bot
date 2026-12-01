@@ -10,6 +10,7 @@ import { conch as conchCommand } from '../src/commands/conch.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
+import { localVoiceChannel, saveVoiceState } from '../src/gateway/voice-states.ts';
 import type { CallOptions, ModelResponse } from '../src/openai.ts';
 import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
 import { chooseArgs, snowflake } from './fixtures/builders.ts';
@@ -96,6 +97,17 @@ function sentReply() {
 function options(extra: Partial<ChatOptions> = {}): ChatOptions {
   const using = extra.usage ?? usage;
   return { bot, token, usage: using, runner: createRunner(env, using), ...extra };
+}
+
+function radioCommandEnv(guildRadio: object, radioPlayerStop = vi.fn().mockResolvedValue(false)) {
+  return {
+    DISCORD_BOT_TOKEN: token,
+    RADIO: { getByName: (name: string) => (name === '1' ? guildRadio : undefined) },
+    RADIO_PLAYER: {
+      getByName: (name: string) => (name === '1' ? { stop: radioPlayerStop } : undefined),
+    },
+    localVoiceChannel: (guildId: string, userId: string) => localVoiceChannel(sql, guildId, userId),
+  } as unknown as CommandEnv;
 }
 
 function chatSpan() {
@@ -377,13 +389,7 @@ describe('replyToMessage', () => {
     const play = vi.fn().mockResolvedValue(undefined);
     const isPlaying = vi.fn().mockResolvedValue(false);
     const radioPlayerStop = vi.fn().mockResolvedValue(false);
-    const radioEnv = {
-      DISCORD_BOT_TOKEN: token,
-      RADIO: { getByName: (name: string) => (name === '1' ? { play, isPlaying } : undefined) },
-      RADIO_PLAYER: {
-        getByName: (name: string) => (name === '1' ? { stop: radioPlayerStop } : undefined),
-      },
-    } as unknown as CommandEnv;
+    const radioEnv = radioCommandEnv({ play, isPlaying }, radioPlayerStop);
     const otherwise = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input, init) => {
       const url = new URL(String(input));
@@ -424,6 +430,31 @@ describe('replyToMessage', () => {
       play.mock.invocationCallOrder[0]!,
     );
     expect(sentReply().content).toBe('Cranking up Classic Rock 109!\n-# used /radio play');
+  });
+
+  it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
+    saveVoiceState(sql, '1', { user_id: kyle.id, channel_id: '401' });
+    const play = vi.fn().mockResolvedValue(undefined);
+    const isPlaying = vi.fn().mockResolvedValue(false);
+    respond = () =>
+      toolCalls([
+        'radio_play',
+        { station: 'http://stream.example.com/rock.mp3', reply_with_result: true },
+      ]);
+
+    await replyToMessage(
+      mention,
+      options({ runner: createRunner(radioCommandEnv({ play, isPlaying }), usage) }),
+    );
+
+    expect(calls('/voice-states/')).toEqual([]);
+    expect(play).toHaveBeenCalledExactlyOnceWith('1', '401', {
+      name: 'stream.example.com',
+      url: 'http://stream.example.com/rock.mp3',
+    });
+    expect(sentReply().content).toBe(
+      'Playing **stream.example.com** in <#401>.\n-# used /radio play',
+    );
   });
 
   it('attaches images that commands make to the reply', async () => {
