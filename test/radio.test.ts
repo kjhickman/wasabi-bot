@@ -544,6 +544,15 @@ describe('/radio', () => {
     );
   });
 
+  it('stops the radio it started when starting it throws', async () => {
+    play.mockRejectedValue(new Error('Gateway unavailable'));
+
+    await expect(radio.execute(playCommand('jazz'), { ...caller, env, signal })).rejects.toThrow(
+      'Gateway unavailable',
+    );
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it.each([
     [true, false, 'Stopped the radio.'],
     [false, true, 'Stopped the radio.'],
@@ -667,7 +676,7 @@ describe('/radio in Discord', () => {
       await run('jazz');
 
       expect(play).toHaveBeenCalledOnce();
-      expect(stop).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalled();
       expect(callbacks()).toEqual([
         { type: InteractionResponseType.DeferredChannelMessageWithSource },
       ]);
@@ -675,6 +684,28 @@ describe('/radio in Discord', () => {
       expect(console.error).not.toHaveBeenCalledWith(
         expect.objectContaining({ message: 'Command failed' }),
       );
+    });
+
+    it('stops a radio it is still starting as soon as Discord refuses, without waiting for the boot', async () => {
+      const booted = Promise.withResolvers<string | undefined>();
+      play.mockReturnValue(booted.promise);
+
+      const running = run('jazz');
+      await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+      booted.resolve(undefined);
+      await running;
+
+      expect(play).toHaveBeenCalledOnce();
+      expect(edits()).toEqual([]);
+    });
+
+    it('stops the radio it started when its start throws after Discord refuses', async () => {
+      play.mockRejectedValue(new Error('Gateway unavailable'));
+
+      await run('jazz');
+
+      expect(stop).toHaveBeenCalled();
+      expect(edits()).toEqual([]);
     });
 
     it('leaves a radio that was already playing alone', async () => {
@@ -693,7 +724,7 @@ describe('/radio in Discord', () => {
 
       expect(console.error).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: 'Radio cleanup after refused deferral failed',
+          message: 'Radio cleanup failed',
           guildId: '300',
           error: expect.objectContaining({ message: 'Gateway unavailable' }),
         }),

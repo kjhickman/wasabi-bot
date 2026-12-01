@@ -68,25 +68,32 @@ export const radio = {
       findStation(String(input?.value ?? '').trim(), signal),
     ]);
     const acknowledging = acknowledge?.();
-    const starting = Promise.all([guildRadio.isPlaying(), radioPlayer.stop()]).then(
-      async ([wasPlaying]) => ({
-        wasPlaying,
-        reason: await guildRadio.play(guildId, channelId, station),
-      }),
+    const probing = Promise.all([guildRadio.isPlaying(), radioPlayer.stop()]).then(
+      ([wasPlaying]) => wasPlaying,
     );
-    const [acknowledged, started] = await Promise.allSettled([acknowledging, starting]);
+    const starting = probing.then(() => guildRadio.play(guildId, channelId, station));
+    const stopIfStarted = async () => {
+      if (await probing) return;
+      await guildRadio
+        .stop()
+        .catch((error: unknown) => log.error('Radio cleanup failed', { guildId, error }));
+    };
+    const [acknowledged, started] = await Promise.allSettled([
+      acknowledging?.catch(async (error: unknown) => {
+        await stopIfStarted();
+        throw error;
+      }),
+      starting,
+    ]);
     if (acknowledged.status === 'rejected') {
-      if (started.status === 'fulfilled' && !started.value.wasPlaying) {
-        await guildRadio
-          .stop()
-          .catch((error: unknown) =>
-            log.error('Radio cleanup after refused deferral failed', { guildId, error }),
-          );
-      }
+      await stopIfStarted();
       throw acknowledged.reason;
     }
-    if (started.status === 'rejected') throw started.reason;
-    if (started.value.reason) throw new CommandError(started.value.reason);
+    if (started.status === 'rejected') {
+      await stopIfStarted();
+      throw started.reason;
+    }
+    if (started.value) throw new CommandError(started.value);
     return { content: `Playing **${escapeMarkdown(station.name)}** in <#${channelId}>.` };
   },
 } satisfies SlashCommand;
