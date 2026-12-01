@@ -463,7 +463,7 @@ describe('replying with files', () => {
     expect(span(spanName)).toMatchObject({ deferred: false, outcome: 'ok' });
   }
 
-  it('uploads a Slash Command’s files as multipart through the callback when it never deferred', async () => {
+  it('uploads a Slash Command’s files through the callback, listed in its data, when it never deferred', async () => {
     vi.spyOn(conchCommand, 'execute').mockResolvedValue(reply({ content: 'here' }, [image]));
 
     await handle(conch({ user: { id: '200' } }));
@@ -471,7 +471,7 @@ describe('replying with files', () => {
     await expectImageUploadedThroughCallback('interaction /conch');
   });
 
-  it('uploads a Message Command’s files as multipart through the callback when it never deferred', async () => {
+  it('uploads a Message Command’s files through the callback, listed in its data, when it never deferred', async () => {
     vi.spyOn(mockCommand, 'execute').mockReturnValue(reply({ content: 'here' }, [image]));
 
     await handle(

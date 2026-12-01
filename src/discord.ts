@@ -4,6 +4,7 @@ import {
   type APIAttachment,
   type APIChatInputApplicationCommandInteractionData,
   type APIInteractionResponse,
+  type APIInteractionResponseChannelMessageWithSource,
   type RESTAPIAttachment,
   type RESTPatchAPIWebhookWithTokenMessageJSONBody,
   type RESTPostAPIChannelMessageJSONBody,
@@ -27,21 +28,30 @@ export async function responseDetails(response: Response) {
   return { status: response.status, body: body.slice(0, 500) };
 }
 
-export function attach<Message extends { attachments?: RESTAPIAttachment[] | undefined }>(
-  message: Message,
-  files: File[],
-): Message {
-  return { ...message, attachments: files.map((file, id) => ({ id, filename: file.name })) };
+type MessageBody = RESTPostAPIChannelMessageJSONBody | RESTPatchAPIWebhookWithTokenMessageJSONBody;
+
+export function multipartMessage(message: MessageBody, files: File[]) {
+  return multipart({ ...message, attachments: attachments(files) }, files);
 }
 
-type MessageBody = (
-  | RESTPostAPIChannelMessageJSONBody
-  | RESTPatchAPIWebhookWithTokenMessageJSONBody
-) & {
-  type?: never;
-};
+export function multipartResponse(
+  response: APIInteractionResponseChannelMessageWithSource,
+  files: File[],
+) {
+  return multipart(
+    {
+      ...response,
+      data: { ...response.data, attachments: attachments(files) },
+    } satisfies APIInteractionResponse,
+    files,
+  );
+}
 
-export function multipart(payload: APIInteractionResponse | MessageBody, files: File[]) {
+function attachments(files: File[]): RESTAPIAttachment[] {
+  return files.map((file, id) => ({ id, filename: file.name }));
+}
+
+function multipart(payload: APIInteractionResponse | MessageBody, files: File[]) {
   const body = new FormData();
   body.set('payload_json', JSON.stringify(payload));
   files.forEach((file, i) => body.set(`files[${i}]`, file));
