@@ -63,7 +63,7 @@
         "crons": ["*/15 * * * *"],
       },
     },
-    // Matches prod, but its Gateway starts Stopped. Start it only while testing.
+    // Matches Prod, but its Gateway starts Stopped. Start it only while testing.
     "staging": {
       "name": "discord-bot-staging",
       "workers_dev": true,

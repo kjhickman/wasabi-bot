@@ -5,7 +5,7 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
-  # Run on a Release's tag (`gh workflow run ci.yml --ref v0.2.0`) to deploy it to prod again.
+  # Run on a Release's tag (`gh workflow run ci.yml --ref v0.2.0`) to deploy it to Prod again.
   workflow_dispatch:
 
 permissions:

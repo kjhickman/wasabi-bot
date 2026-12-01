@@ -10,7 +10,7 @@ Test the bot locally first. Fill `.dev.vars` (from `.dev.vars.example`) with the
 
 ### Staging
 
-Every push to `main` deploys **staging** (Worker `discord-bot-staging`), which runs the **staging application** in a private test guild. Its Gateway starts stopped and deploys leave it as it was, so start it only while you're testing:
+Every push to `main` deploys **Staging** (Worker `discord-bot-staging`), which runs the **staging application** in a private test guild. Its Gateway starts Stopped and deploys leave it as it was, so start it only while you're testing:
 
 ```sh
 npm run staging -- start   # connect and sync the staging application's commands
@@ -18,11 +18,11 @@ npm run staging -- status
 npm run staging -- stop
 ```
 
-These read `GATEWAY_URL` and `GATEWAY_CONTROL_TOKEN` from `.env.staging`. Stop it when you're done: a started Gateway keeps its Durable Object billed around the clock, which adds about $12.50 a month to the account. A stopped one costs almost nothing.
+These read `GATEWAY_URL` and `GATEWAY_CONTROL_TOKEN` from `.env.staging`. Stop it when you're done: a Started Gateway keeps its Durable Object billed around the clock, which adds about $12.50 a month to the account. A Stopped one costs almost nothing.
 
 ### Releasing
 
-A release is a `v*` tag on a commit on `main`. Pushing one runs CI on that commit and deploys it to **prod** (Worker `discord-bot-prod`). There's no version to bump anywhere else:
+A **Release** is a `v*` tag on a commit on `main`. Pushing one runs CI on that commit and deploys it to **Prod** (Worker `discord-bot-prod`). Nothing else in the repo needs editing:
 
 ```sh
 git fetch origin
@@ -30,7 +30,7 @@ git tag v0.2.0 origin/main
 git push origin v0.2.0
 ```
 
-To roll back or redeploy, run CI on an existing tag: `gh workflow run ci.yml --ref v0.2.0`. `/gateway/status` and `npx wrangler deployments list --env prod` show which version is running.
+To roll back or redeploy, run CI on an existing tag: `gh workflow run ci.yml --ref v0.2.0`. GitHub runs the workflow as it was at that tag, so this works for `v0.2.0` and later. `v0.1.0` predates it; to get back to it, use `npx wrangler rollback --env prod`. `/gateway/status` and `npx wrangler deployments list --env prod` show which Release is running.
 
 ## Commands
 
@@ -41,6 +41,6 @@ To roll back or redeploy, run CI on an existing tag: `gh workflow run ci.yml --r
 | `npm run check`                          | Check formatting, lint, and types (`npx vp check --fix` fixes) |
 | `npm test`                               | Run tests                                                      |
 | `npm run deploy -- staging\|prod`        | Deploy one environment (CI runs this)                          |
-| `npm run staging -- start\|stop\|status` | Control the staging Gateway                                    |
+| `npm run staging -- start\|stop\|status` | Start, stop or check Staging's Gateway                         |
 
 Rerun `npm install` after changing `wrangler.jsonc` to regenerate Worker types.

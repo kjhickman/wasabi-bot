@@ -3,6 +3,7 @@ import { build } from 'vite-plus';
 import { afterEach, assert, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { commands, messageCommands } from '../src/commands/index.ts';
 import { snowflakeTime } from '../src/discord.ts';
+import type { Env } from '../src/env.ts';
 import { snowflake } from './fixtures/builders.ts';
 
 let gatewayCode: string;
@@ -67,7 +68,7 @@ afterEach(async () => {
   runtime = undefined;
 });
 
-function createRuntime(mode: 'dev' | 'prod' = 'dev') {
+function createRuntime(mode: Env['GATEWAY_MODE'] = 'dev') {
   runtime = new Miniflare({
     log: new Log(LogLevel.NONE),
     telemetry: { enabled: false },
