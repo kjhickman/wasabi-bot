@@ -9,11 +9,13 @@ import {
   type APIApplicationCommandInteraction,
   type APIInteraction,
   type APIInteractionResponse,
+  type APIInteractionResponseCallbackData,
+  type RESTPatchAPIWebhookWithTokenMessageJSONBody,
 } from 'discord-api-types/v10';
-import { reply, type CommandResponse } from '../commands/command.ts';
+import { reply } from '../commands/command.ts';
 import { commandName, getCommand } from '../commands/index.ts';
 import type { Runner } from '../commands/runner.ts';
-import { discordFetch, responseDetails, snowflakeTime, withFiles } from '../discord.ts';
+import { attach, discordFetch, multipart, responseDetails, snowflakeTime } from '../discord.ts';
 import type { CommandEnv } from '../env.ts';
 import { log } from '../log.ts';
 import { claim } from '../storage.ts';
@@ -76,10 +78,7 @@ async function answer(
     return;
   }
 
-  const callback = async ({
-    files = [],
-    ...response
-  }: APIInteractionResponse & Pick<CommandResponse, 'files'>) => {
+  const callback = async (response: APIInteractionResponse, files: File[] = []) => {
     const msLeft = deadline - Date.now();
     if (msLeft <= 50) {
       log.warn('No time left to answer the interaction', { ...context, msLeft });
@@ -88,7 +87,7 @@ async function answer(
     const route = Routes.interactionCallback(interaction.id, interaction.token);
     const requestInit =
       files.length > 0
-        ? { body: withFiles(response, files) }
+        ? { body: multipart(response, files) }
         : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(response) };
     let sent: Response;
     try {
@@ -135,12 +134,16 @@ async function answer(
     return;
   }
 
-  const edit = async ({ files = [], data: { flags: _flags, ...message } }: CommandResponse) => {
+  const edit = async (
+    { flags: _flags, ...data }: APIInteractionResponseCallbackData,
+    files: File[],
+  ) => {
+    const message: RESTPatchAPIWebhookWithTokenMessageJSONBody = attach(data, files);
     let edited: Response;
     try {
       edited = await discordFetch(
         Routes.webhookMessage(interaction.application_id, interaction.token, '@original'),
-        { method: 'PATCH', body: withFiles(message, files) },
+        { method: 'PATCH', body: multipart(message, files) },
       );
     } catch (error) {
       log.error('Could not reach Discord with the interaction edit', { ...context, error });
@@ -183,8 +186,14 @@ async function answer(
   }
   const deferred = acknowledgment !== undefined;
   span.setAttribute('deferred', deferred);
-  const response = result.outcome === 'ok' ? result.response : ephemeral(result.message);
-  const sent = deferred ? await edit(response) : await callback(response);
+  const { files = [], ...response } =
+    result.outcome === 'ok' ? result.response : ephemeral(result.message);
+  const sent = deferred
+    ? await edit(response.data, files)
+    : await callback(
+        files.length > 0 ? { ...response, data: attach(response.data, files) } : response,
+        files,
+      );
   span.setAttribute('outcome', sent ? result.outcome : 'error');
 }
 

@@ -454,8 +454,7 @@ describe('replying with files', () => {
     expect(body).toBeInstanceOf(FormData);
     expect(JSON.parse(body.get('payload_json') as string)).toEqual({
       type: InteractionResponseType.ChannelMessageWithSource,
-      data: { content: 'here' },
-      attachments: [{ id: 0, filename: 'cat.png' }],
+      data: { content: 'here', attachments: [{ id: 0, filename: 'cat.png' }] },
     });
     const uploaded = body.get('files[0]') as File;
     expect(uploaded.name).toBe('cat.png');

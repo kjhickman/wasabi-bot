@@ -10,11 +10,12 @@ import {
 import { systemPrompt } from './prompt.ts';
 import { chatTools, commandLabel, runTool, type ToolContext } from './tools.ts';
 import {
+  attach,
   discordFetch,
   MAX_MESSAGE_LENGTH,
+  multipart,
   responseDetails,
   snowflakeTime,
-  withFiles,
 } from '../discord.ts';
 import type { Runner } from '../commands/runner.ts';
 import { log, preview } from '../log.ts';
@@ -78,15 +79,15 @@ async function reply(
       () => undefined,
     );
   const send = async (content: string, files: File[] = []) => {
-    const body = {
+    const body: RESTPostAPIChannelMessageJSONBody = {
       content,
       ...(!dm && { message_reference: { message_id: message.id, fail_if_not_exists: false } }),
       allowed_mentions: { parse: [], replied_user: true },
       flags: MessageFlags.SuppressEmbeds,
-    } satisfies RESTPostAPIChannelMessageJSONBody;
+    };
     const sent = await discordFetch(messagesRoute, {
       method: 'POST',
-      body: withFiles(body, files),
+      body: multipart(attach(body, files), files),
       token,
     });
     if (!sent.ok) {

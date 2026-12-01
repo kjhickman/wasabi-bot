@@ -3,6 +3,10 @@ import {
   RouteBases,
   type APIAttachment,
   type APIChatInputApplicationCommandInteractionData,
+  type APIInteractionResponse,
+  type RESTAPIAttachment,
+  type RESTPatchAPIWebhookWithTokenMessageJSONBody,
+  type RESTPostAPIChannelMessageJSONBody,
 } from 'discord-api-types/v10';
 
 export const MAX_MESSAGE_LENGTH = 2_000;
@@ -23,15 +27,23 @@ export async function responseDetails(response: Response) {
   return { status: response.status, body: body.slice(0, 500) };
 }
 
-export function withFiles(message: object, files: File[]) {
+export function attach<Message extends { attachments?: RESTAPIAttachment[] | undefined }>(
+  message: Message,
+  files: File[],
+): Message {
+  return { ...message, attachments: files.map((file, id) => ({ id, filename: file.name })) };
+}
+
+type MessageBody = (
+  | RESTPostAPIChannelMessageJSONBody
+  | RESTPatchAPIWebhookWithTokenMessageJSONBody
+) & {
+  type?: never;
+};
+
+export function multipart(payload: APIInteractionResponse | MessageBody, files: File[]) {
   const body = new FormData();
-  body.set(
-    'payload_json',
-    JSON.stringify({
-      ...message,
-      attachments: files.map((file, id) => ({ id, filename: file.name })),
-    }),
-  );
+  body.set('payload_json', JSON.stringify(payload));
   files.forEach((file, i) => body.set(`files[${i}]`, file));
   return body;
 }
