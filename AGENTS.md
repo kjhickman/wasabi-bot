@@ -37,6 +37,19 @@ Prod is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrangler` t
 
 Staging is the `staging` env (Worker `discord-bot-staging`), with its own Discord application. The same commands work with `--env staging`, and `npm run staging -- status` shows its Gateway. Its Gateway is usually Stopped on purpose, and it stops itself 2 hours after a start; don't start it unless the user asks.
 
+Local dev (`npm run dev`) records the Worker's traces in Cloudflare's Local Explorer. Query them with read-only SQL:
+
+```sh
+curl -sS -X POST http://localhost:5173/cdn-cgi/local/explorer/api/local/observability/query \
+  -H 'Content-Type: application/json' \
+  -d '{"sql":"SELECT name, outcome, error, duration_ms, json(attributes) FROM spans ORDER BY start_ms DESC LIMIT 20"}'
+```
+
+- If that answers, the user's dev server is running: reproduce against it. Otherwise start `npm run dev` in the background and tell the user, since only one dev server can hold port 5173 and the dev application's Gateway.
+- `POST .../local/observability/clear` empties the store for a clean repro. `SELECT sql FROM sqlite_master` shows the `spans` and `logs` columns.
+- Find spans by `name` (`chat`, `openai.response`, `/<command>`, `fetch`) and `attributes`. The root span is often an unrelated `alarm`, because Gateway events run inside its Durable Object.
+- Spans carry the detail; the `logs` table holds little. Slash Commands run directly aren't traced yet (#45).
+
 ## Working here
 
 - Work you'll commit happens in its own worktree, and the main checkout stays on `main`. `npm run worktree -- <branch>` makes one at `.worktrees/<branch>` off a fresh `origin/main`, installs dependencies and links the local `.env.*` and `.dev.vars*` files. It first removes clean worktrees and branches whose PR merged over a day ago. Name the branch `<n>-<slug>` for issue #n, or `<slug>` without one. Commit there, run `/code-review` against `origin/main`, fix its findings in new commits, then push, open a PR (with `Closes #n` for an issue), and stop: the user merges.

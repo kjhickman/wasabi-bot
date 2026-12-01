@@ -4,7 +4,7 @@ A Discord Gateway bot on Cloudflare Workers.
 
 ## Run and deploy
 
-Test the bot locally first. Fill `.dev.vars` (from `.dev.vars.example`) with the **dev application's** settings, then run `npm run dev`. It starts the Worker, connects to Discord, and syncs the dev application's slash commands when they've changed. Stop it with Ctrl-C.
+Test the bot locally first. Fill `.dev.vars` (from `.dev.vars.example`) with the **dev application's** settings, then run `npm run dev`. It starts the Worker, connects to Discord, and syncs the dev application's slash commands when they've changed. Press `e` then Enter to open Cloudflare's Local Explorer, which shows the Worker's traces, logs and Durable Object storage. Stop it with Ctrl-C.
 
 `/radio` runs each guild's voice connection in a container, so `npm run dev` needs Docker running (Docker Desktop or Colima). The first run builds the image, which takes a minute. `npm run deploy` needs Docker too, but only to build the radio image, once for each committed version of `voice/`. Staging and Prod share that image, and the deploy refuses to run while `voice/` has uncommitted changes (see [ADR 0006](docs/adr/0006-the-radio-image-is-built-once-per-voice-tree.md)). A deploy never stops a playing Radio; each Radio keeps the image it started with until it stops, and the next `/radio play` starts the new image.
 
