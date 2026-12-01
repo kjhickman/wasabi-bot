@@ -71,19 +71,25 @@ async function answer(
     return;
   }
 
-  const callback = async (response: APIInteractionResponse) => {
+  const callback = async ({
+    files = [],
+    ...response
+  }: APIInteractionResponse & { files?: File[] }) => {
     const msLeft = deadline - Date.now();
     if (msLeft <= 50) {
       log.warn('No time left to answer the interaction', { ...context, msLeft });
       return false;
     }
     const route = Routes.interactionCallback(interaction.id, interaction.token);
+    const payload =
+      files.length > 0
+        ? { body: withFiles(response, files) }
+        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(response) };
     let sent: Response;
     try {
       sent = await discordFetch(route, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(response),
+        ...payload,
         signal: AbortSignal.timeout(CALLBACK_TIMEOUT_MS),
       });
     } catch (error) {

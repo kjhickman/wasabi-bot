@@ -1,8 +1,9 @@
 import { InteractionResponseType, MessageFlags, type APIInteraction } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { caption as captionCommand } from '../src/commands/caption.ts';
+import { reply } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
-import { createRunner } from '../src/commands/runner.ts';
+import { createRunner, type Runner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
 import { ModerationBlockedError } from '../src/openai.ts';
@@ -424,6 +425,41 @@ describe('running Slash Commands', () => {
     );
     expect(span('/caption')).toEqual({ outcome: 'error', use: 'refunded' });
     expect(span('interaction /caption')).toMatchObject({ outcome: 'error' });
+  });
+});
+
+describe('replying with files', () => {
+  it('uploads a reply’s files as multipart through the callback when the Command never deferred', async () => {
+    const image = new File(['png'], 'cat.png', { type: 'image/png' });
+    const runner: Runner = {
+      admit: () => ({
+        ok: true,
+        deferred: false,
+        run: async () => ({ outcome: 'ok', response: reply({ content: 'here' }, [image]) }),
+      }),
+    };
+
+    await handleInteraction(interaction({ user: { id: '200' } }, { name: 'upload' }), {
+      env,
+      sql,
+      runner,
+    });
+
+    const callbackCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/callback'));
+    expect(callbackCalls).toHaveLength(1);
+    const [[, init]] = callbackCalls as [[unknown, RequestInit]];
+    const body = init.body as FormData;
+    expect(body).toBeInstanceOf(FormData);
+    expect(JSON.parse(body.get('payload_json') as string)).toEqual({
+      type: InteractionResponseType.ChannelMessageWithSource,
+      data: { content: 'here' },
+      attachments: [{ id: 0, filename: 'cat.png' }],
+    });
+    const uploaded = body.get('files[0]') as File;
+    expect(uploaded.name).toBe('cat.png');
+    expect(await uploaded.text()).toBe('png');
+    expect(new Headers(init.headers).has('Content-Type')).toBe(false);
+    expect(span('interaction /upload')).toMatchObject({ deferred: false, outcome: 'ok' });
   });
 });
 
