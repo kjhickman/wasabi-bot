@@ -11,7 +11,7 @@ import {
 import { commands, messageCommands } from '../commands/index.ts';
 import { createRunner } from '../commands/runner.ts';
 import { discordFetch } from '../discord.ts';
-import { commandEnv, type Env } from '../env.ts';
+import { commandEnv, type CommandEnv, type Env } from '../env.ts';
 import { log } from '../log.ts';
 import { createOpenAI, type OpenAIClient } from '../openai.ts';
 import { migrate, prune } from '../storage.ts';
@@ -25,7 +25,7 @@ import {
 import { ChannelCache } from './channel-cache.ts';
 import { asksBot, handleEvent, type EventContext } from './events.ts';
 import { gateway } from './stub.ts';
-import { countListeners, localVoiceChannel } from './voice-states.ts';
+import { countListeners } from './voice-states.ts';
 
 const WATCHDOG_MS = 30_000;
 const MAX_BACKOFF_MS = 5 * 60 * 1_000;
@@ -60,10 +60,12 @@ export class DiscordGateway extends DurableObject<Env> {
   private commandsError: string | null = null;
   private readonly openai: OpenAIClient | undefined;
   private readonly channelCache = new ChannelCache();
+  private readonly commandsEnv: CommandEnv;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.openai = createOpenAI(env);
+    this.commandsEnv = commandEnv(env, ctx.storage.sql);
     this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
       started: env.GATEWAY_MODE === 'prod',
       stopAt: null,
@@ -225,15 +227,14 @@ export class DiscordGateway extends DurableObject<Env> {
 
   private eventContext(bot: APIUser): EventContext {
     const { sql } = this.ctx.storage;
-    const env = commandEnv(this.env, (guildId, userId) => localVoiceChannel(sql, guildId, userId));
     const usage = createUsage(sql, this.openai);
     return {
       bot,
       token: this.env.DISCORD_BOT_TOKEN ?? '',
-      env,
+      env: this.commandsEnv,
       sql,
       usage,
-      runner: createRunner(env, usage),
+      runner: createRunner(this.commandsEnv, usage),
       channelCache: this.channelCache,
     };
   }

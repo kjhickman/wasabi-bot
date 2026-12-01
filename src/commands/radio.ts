@@ -106,7 +106,7 @@ function subcommandOptions(options: APIApplicationCommandInteractionDataOption[]
 }
 
 async function voiceChannel(env: CommandEnv, guildId: string, userId: string, signal: AbortSignal) {
-  const local = env.localVoiceChannel(guildId, userId);
+  const local = env.cachedVoiceChannel(guildId, userId);
   if (local) return local;
   const response = await discordFetch(Routes.guildVoiceState(guildId, userId), {
     token: env.DISCORD_BOT_TOKEN ?? '',

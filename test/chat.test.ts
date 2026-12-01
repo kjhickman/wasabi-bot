@@ -12,9 +12,9 @@ import type { SlashCommand } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
-import type { CommandEnv } from '../src/env.ts';
+import { commandEnv, type CommandEnv, type Env } from '../src/env.ts';
 import { ChannelCache } from '../src/gateway/channel-cache.ts';
-import { localVoiceChannel, saveVoiceState } from '../src/gateway/voice-states.ts';
+import { saveVoiceState } from '../src/gateway/voice-states.ts';
 import type { CallOptions, ModelResponse } from '../src/openai.ts';
 import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
 import { chooseArgs, snowflake } from './fixtures/builders.ts';
@@ -133,14 +133,16 @@ function postedReply(path: string, init: RequestInit) {
 }
 
 function radioCommandEnv(guildRadio: object, radioPlayerStop = vi.fn().mockResolvedValue(false)) {
-  return {
-    DISCORD_BOT_TOKEN: token,
-    RADIO: { getByName: (name: string) => (name === '1' ? guildRadio : undefined) },
-    RADIO_PLAYER: {
-      getByName: (name: string) => (name === '1' ? { stop: radioPlayerStop } : undefined),
-    },
-    localVoiceChannel: (guildId: string, userId: string) => localVoiceChannel(sql, guildId, userId),
-  } as unknown as CommandEnv;
+  return commandEnv(
+    {
+      DISCORD_BOT_TOKEN: token,
+      RADIO: { getByName: (name: string) => (name === '1' ? guildRadio : undefined) },
+      RADIO_PLAYER: {
+        getByName: (name: string) => (name === '1' ? { stop: radioPlayerStop } : undefined),
+      },
+    } as unknown as Env,
+    sql,
+  );
 }
 
 function chatSpan() {

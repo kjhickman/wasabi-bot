@@ -11,9 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { CommandError } from '../src/commands/command.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
-import type { CommandEnv } from '../src/env.ts';
+import { commandEnv, type CommandEnv, type Env } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
-import { localVoiceChannel, saveVoiceState } from '../src/gateway/voice-states.ts';
+import { saveVoiceState } from '../src/gateway/voice-states.ts';
 import { findStation, searchStations, stationChoices } from '../src/radio/stations.ts';
 import { createUsage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
@@ -40,7 +40,7 @@ const play = vi.fn();
 const stop = vi.fn();
 const isPlaying = vi.fn<() => Promise<boolean>>();
 const radioPlayerStop = vi.fn();
-const env = {
+const fakeEnv = {
   DISCORD_BOT_TOKEN: 'bot-token',
   RADIO: {
     getByName: (name: string) => (name === '300' ? { play, stop, isPlaying } : undefined),
@@ -48,8 +48,8 @@ const env = {
   RADIO_PLAYER: {
     getByName: (name: string) => (name === '300' ? { stop: radioPlayerStop } : undefined),
   },
-  localVoiceChannel: (guildId: string, userId: string) => localVoiceChannel(sql, guildId, userId),
-} as unknown as CommandEnv;
+} as unknown as Env;
+let env: CommandEnv;
 let stations: object[];
 let tagged: object[];
 let voiceChannel: string | null;
@@ -125,6 +125,7 @@ beforeEach(() => {
   clock += HOUR;
   vi.useFakeTimers({ toFake: ['Date'], now: clock });
   sql = sqlStorage();
+  env = commandEnv(fakeEnv, sql);
   stations = [JAZZ];
   tagged = [];
   voiceChannel = '400';

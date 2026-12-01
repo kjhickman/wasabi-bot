@@ -1,4 +1,5 @@
 import type { DiscordGateway } from './gateway/durable-object.ts';
+import { cachedVoiceChannel } from './gateway/voice-states.ts';
 import type { Radio, RadioPlayer } from './radio/player.ts';
 
 export interface Env {
@@ -13,14 +14,14 @@ export interface Env {
 }
 
 export type CommandEnv = Omit<Env, 'OPENAI_API_KEY'> & {
-  localVoiceChannel(guildId: string, userId: string): string | undefined;
+  cachedVoiceChannel(guildId: string, userId: string): string | undefined;
 };
 
-export function commandEnv(
-  { OPENAI_API_KEY: _key, ...env }: Env,
-  localVoiceChannel: CommandEnv['localVoiceChannel'],
-): CommandEnv {
-  return { ...env, localVoiceChannel };
+export function commandEnv({ OPENAI_API_KEY: _key, ...env }: Env, sql: SqlStorage): CommandEnv {
+  return {
+    ...env,
+    cachedVoiceChannel: (guildId, userId) => cachedVoiceChannel(sql, guildId, userId),
+  };
 }
 
 declare global {

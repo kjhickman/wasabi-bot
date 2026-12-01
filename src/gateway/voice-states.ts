@@ -24,7 +24,7 @@ export function saveVoiceState(sql: SqlStorage, guildId: string, state: VoiceSta
   }
 }
 
-export function localVoiceChannel(sql: SqlStorage, guildId: string, userId: string) {
+export function cachedVoiceChannel(sql: SqlStorage, guildId: string, userId: string) {
   return sql
     .exec<{ channel_id: string }>(
       'SELECT channel_id FROM voice_states WHERE guild_id = ? AND user_id = ?',
