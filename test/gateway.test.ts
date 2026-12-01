@@ -35,6 +35,7 @@ interface Status {
   error: string | null;
   lastEvent: string | null;
   commandsError: string | null;
+  stopAt: string | null;
 }
 
 beforeAll(async () => {
@@ -297,6 +298,26 @@ describe('Gateway in workerd', () => {
     expect(await (await runtime!.dispatchFetch('https://bot.test/_test/alarm')).json()).toBeNull();
     await vi.waitFor(async () => expect((await discordState()).connections).toBe(0));
     expect((await discordState()).packets.filter((packet) => packet.op === 2)).toHaveLength(1);
+  }, 15_000);
+
+  it('stops staging once its time limit passes and keeps it stopped', async () => {
+    createRuntime('staging');
+    await (await control('start')).text();
+    await connected();
+    expect((await status()).stopAt).toEqual(expect.any(String));
+
+    await vi.waitFor(
+      async () => {
+        await reconcile();
+        expect(await status()).toMatchObject({ started: false, connected: false, stopAt: null });
+      },
+      { timeout: 8_000, interval: 500 },
+    );
+    await reconcile();
+
+    expect((await status()).started).toBe(false);
+    expect(await (await runtime!.dispatchFetch('https://bot.test/_test/alarm')).json()).toBeNull();
+    await vi.waitFor(async () => expect((await discordState()).connections).toBe(0));
   }, 15_000);
 
   it('starts production automatically, but respects an explicit stop', async () => {

@@ -39,6 +39,8 @@ const COMMANDS = JSON.stringify(
 
 interface Lifecycle {
   started: boolean;
+  // When Staging's Gateway stops itself.
+  stopAt: number | null;
   session: Session | null;
   retryAt: number;
   failures: number;
@@ -49,6 +51,8 @@ interface Lifecycle {
 export class DiscordGateway extends DurableObject<Env> {
   protected readonly identifyCooldownMs: number = 6_000;
   protected readonly retryBaseMs: number = 1_000;
+  // Staging's Gateway stops itself this long after a start, so a forgotten one doesn't run all month.
+  protected readonly stagingTimeLimitMs: number = 2 * 60 * 60 * 1_000;
   private lifecycle: Lifecycle;
   protected connection: GatewayConnection | undefined;
   private connecting: Promise<void> | undefined;
@@ -60,6 +64,7 @@ export class DiscordGateway extends DurableObject<Env> {
     super(ctx, env);
     this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
       started: env.GATEWAY_MODE === 'prod',
+      stopAt: null,
       session: null,
       retryAt: 0,
       failures: 0,
@@ -69,19 +74,22 @@ export class DiscordGateway extends DurableObject<Env> {
     // Lifecycles saved before `enabled` was renamed `started` still say `enabled`.
     const { enabled, ...saved } = this.lifecycle as Lifecycle & { enabled?: boolean };
     if (enabled !== undefined) this.lifecycle = { ...saved, started: enabled };
+    // Lifecycles saved before the time limit existed have no `stopAt`; a Started one gets one now.
+    this.lifecycle.stopAt ??= this.lifecycle.started ? this.timeLimit() : null;
     // Sessions saved before they held the bot user can't tell chat who the bot is.
     if (this.lifecycle.session && !this.lifecycle.session.user) this.lifecycle.session = null;
     migrate(ctx.storage.sql);
   }
 
   status() {
-    const { retryAt, error } = this.lifecycle;
+    const { retryAt, stopAt, error } = this.lifecycle;
     return {
       mode: this.env.GATEWAY_MODE,
       version: this.env.VERSION ?? null,
       started: this.lifecycle.started,
       connected: this.connection?.connected ?? false,
       retryAt: retryAt > Date.now() ? new Date(retryAt).toISOString() : null,
+      stopAt: stopAt === null ? null : new Date(stopAt).toISOString(),
       lastHeartbeatAck: this.connection?.lastAck ?? null,
       lastEvent: this.lastEvent,
       error,
@@ -90,7 +98,7 @@ export class DiscordGateway extends DurableObject<Env> {
   }
 
   async start() {
-    this.update({ started: true, retryAt: 0, failures: 0, error: null });
+    this.update({ started: true, stopAt: this.timeLimit(), retryAt: 0, failures: 0, error: null });
     return this.ensureConnected();
   }
 
@@ -125,6 +133,11 @@ export class DiscordGateway extends DurableObject<Env> {
       return this.status();
     }
     if (!this.lifecycle.started) return this.status();
+    if (this.lifecycle.stopAt !== null && Date.now() >= this.lifecycle.stopAt) {
+      log.info('Gateway reached its time limit');
+      await this.stopWith(null);
+      return this.status();
+    }
     const token = this.env.DISCORD_BOT_TOKEN;
     if (!token || !this.env.GATEWAY_CONTROL_TOKEN) {
       await this.stopWith(
@@ -162,6 +175,11 @@ export class DiscordGateway extends DurableObject<Env> {
     }
   }
 
+  // When a Gateway started now would stop itself. Only Staging's has a time limit.
+  private timeLimit() {
+    return this.env.GATEWAY_MODE === 'staging' ? Date.now() + this.stagingTimeLimitMs : null;
+  }
+
   private save() {
     this.ctx.storage.kv.put('lifecycle', this.lifecycle);
   }
@@ -174,7 +192,7 @@ export class DiscordGateway extends DurableObject<Env> {
   private async stopWith(error: string | null) {
     if (error) log.error('Gateway stopped itself', { reason: error });
     else log.info('Gateway stopped');
-    this.update({ started: false, session: null, retryAt: 0, error });
+    this.update({ started: false, stopAt: null, session: null, retryAt: 0, error });
     this.disconnect();
     await this.ctx.storage.deleteAlarm();
   }

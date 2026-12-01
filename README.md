@@ -10,15 +10,15 @@ Test the bot locally first. Fill `.dev.vars` (from `.dev.vars.example`) with the
 
 ### Staging
 
-Every push to `main` deploys **Staging** (Worker `discord-bot-staging`), which runs the **staging application** in a private test guild. Its Gateway starts Stopped and deploys leave it as it was, so start it only while you're testing:
+Every push to `main` deploys **Staging** (Worker `discord-bot-staging`), which runs the **staging application** in a private test guild. Its Gateway starts Stopped, so start it while you're testing. It stops itself 2 hours after you start it, and starting it again resets the 2 hours:
 
 ```sh
 npm run staging -- start   # connect and sync the staging application's commands
-npm run staging -- status
+npm run staging -- status  # stopAt shows when it will stop itself
 npm run staging -- stop
 ```
 
-These read `GATEWAY_URL` and `GATEWAY_CONTROL_TOKEN` from `.env.staging`. Stop it when you're done: a Started Gateway keeps its Durable Object billed around the clock, which adds about $12.50 a month to the account. A Stopped one costs almost nothing.
+These read `GATEWAY_URL` and `GATEWAY_CONTROL_TOKEN` from `.env.staging`. Stop it when you're done anyway. A Started Gateway keeps its Durable Object billed, and left Started all month it would add about $12.50 to the account. A Stopped one costs almost nothing.
 
 ### Releasing
 

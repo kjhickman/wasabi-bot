@@ -34,7 +34,7 @@ Prod is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrangler` t
 - `cf cli search "<task>"`: finds the right `cf` command. Then run `<command> --help`.
 - `cf docs search "<question>"`: searches the Cloudflare docs
 
-Staging is the `staging` env (Worker `discord-bot-staging`), with its own Discord application. The same commands work with `--env staging`, and `npm run staging -- status` shows its Gateway. Its Gateway is usually Stopped on purpose, because a Started one costs about $12.50 a month; don't start it unless the user asks.
+Staging is the `staging` env (Worker `discord-bot-staging`), with its own Discord application. The same commands work with `--env staging`, and `npm run staging -- status` shows its Gateway. Its Gateway is usually Stopped on purpose, and it stops itself 2 hours after a start; don't start it unless the user asks.
 
 ## Working here
 

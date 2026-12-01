@@ -6,6 +6,7 @@ export class TestGateway extends DiscordGateway {
   // gateway.test.ts timings assume these.
   protected override readonly identifyCooldownMs = 1_000;
   protected override readonly retryBaseMs = 100;
+  protected override readonly stagingTimeLimitMs = 1_500;
 
   crash(): void {
     this.ctx.abort('Test Gateway restart');
