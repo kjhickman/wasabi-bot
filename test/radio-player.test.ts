@@ -100,7 +100,7 @@ async function settle() {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout'] });
   container = new FakeContainer();
   kv = new Map();
   alarm = null;
@@ -175,6 +175,46 @@ describe('Radio', () => {
     container.replies['/play'] = () => new Response(null, { status: 500 });
 
     expect(await radio.play('300', '400', STATION)).toBe("The radio couldn't play that station.");
+  });
+
+  it('polls a booting container quickly at first, then backs off to every 250 ms', async () => {
+    const probes: number[] = [];
+    container.replies['/status'] = () => {
+      probes.push(Date.now());
+      return probes.length < 12
+        ? new Response(null, { status: 503 })
+        : Response.json({ active: true });
+    };
+
+    const starting = radio.play('300', '400', STATION);
+    await vi.runAllTimersAsync();
+
+    expect(await starting).toBeUndefined();
+    const gaps = probes.slice(1).map((time, i) => time - probes[i]!);
+    expect(gaps[0]).toBe(50);
+    expect(gaps).toEqual([...gaps].sort((a, b) => a - b));
+    expect(Math.max(...gaps)).toBe(250);
+  });
+
+  it('gives up on a container that never becomes healthy, and destroys it', async () => {
+    container.replies['/status'] = () => new Response(null, { status: 503 });
+
+    const starting = radio.play('300', '400', STATION);
+    await vi.runAllTimersAsync();
+
+    expect(await starting).toBe("The radio couldn't start. Try again in a minute.");
+    expect(container.destroy).toHaveBeenCalledOnce();
+    expect(container.running).toBe(false);
+  });
+
+  it('reports whether it is playing', async () => {
+    expect(await radio.isPlaying()).toBe(false);
+
+    await radio.play('300', '400', STATION);
+    expect(await radio.isPlaying()).toBe(true);
+
+    await radio.stop();
+    expect(await radio.isPlaying()).toBe(false);
   });
 
   it('stops: destroys the container and leaves the channel once', async () => {

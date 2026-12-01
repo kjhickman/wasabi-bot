@@ -33,10 +33,13 @@ const caller = { guildId: '300', userId: '200', acknowledge: defer };
 const fetchMock = vi.fn<typeof fetch>();
 const play = vi.fn();
 const stop = vi.fn();
+const isPlaying = vi.fn<() => Promise<boolean>>();
 const radioPlayerStop = vi.fn();
 const env = {
   DISCORD_BOT_TOKEN: 'bot-token',
-  RADIO: { getByName: (name: string) => (name === '300' ? { play, stop } : undefined) },
+  RADIO: {
+    getByName: (name: string) => (name === '300' ? { play, stop, isPlaying } : undefined),
+  },
   RADIO_PLAYER: {
     getByName: (name: string) => (name === '300' ? { stop: radioPlayerStop } : undefined),
   },
@@ -108,6 +111,7 @@ beforeEach(() => {
   defer.mockClear();
   play.mockReset().mockResolvedValue(undefined);
   stop.mockReset().mockResolvedValue(false);
+  isPlaying.mockReset().mockResolvedValue(false);
   radioPlayerStop.mockReset().mockResolvedValue(false);
   fetchMock.mockReset().mockImplementation(async (input) => {
     const url = new URL(String(input));
@@ -392,7 +396,35 @@ describe('/radio in Discord', () => {
       },
     ]);
     expect(edits()).toEqual([]);
+    expect(radioPlayerStop).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      'an unknown station',
+      'nothing like this',
+      `I couldn't find a station called "nothing like this".`,
+    ],
+    ['a broken stream URL', 'http://', "That isn't a valid stream URL."],
+  ])(
+    'replies privately, without "thinking" or starting the radio, for %s',
+    async (_, station, message) => {
+      stations = [];
+
+      await run(station);
+
+      expect(callbacks()).toEqual([
+        {
+          type: InteractionResponseType.ChannelMessageWithSource,
+          data: { content: message, flags: MessageFlags.Ephemeral },
+        },
+      ]);
+      expect(edits()).toEqual([]);
+      expect(radioPlayerStop).not.toHaveBeenCalled();
+      expect(play).not.toHaveBeenCalled();
+    },
+  );
 
   it('shows "thinking" once the checks pass, then edits in what is playing', async () => {
     await run('jazz');
@@ -405,25 +437,70 @@ describe('/radio in Discord', () => {
     ]);
   });
 
-  it('stops before playing, without logging a crash, when Discord refuses "thinking"', async () => {
+  it('starts the radio without waiting for Discord to accept "thinking"', async () => {
     const otherwise = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation(async (input, init) =>
-      String(input).endsWith('/callback')
-        ? new Response('Unknown interaction', { status: 404 })
-        : otherwise(input, init),
-    );
+    const accepted = Promise.withResolvers<void>();
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/callback')) await accepted.promise;
+      return otherwise(input, init);
+    });
 
-    await run('jazz');
+    const running = run('jazz');
+    await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
+    accepted.resolve();
+    await running;
 
-    expect(callbacks()).toEqual([
-      { type: InteractionResponseType.DeferredChannelMessageWithSource },
+    expect(edits()).toEqual([
+      { content: PLAYING, allowed_mentions: { parse: [] }, attachments: [] },
     ]);
-    expect(radioPlayerStop).not.toHaveBeenCalled();
-    expect(play).not.toHaveBeenCalled();
-    expect(edits()).toEqual([]);
-    expect(console.error).not.toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Command failed' }),
-    );
+  });
+
+  describe('when Discord refuses "thinking"', () => {
+    beforeEach(() => {
+      const otherwise = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) =>
+        String(input).endsWith('/callback')
+          ? new Response('Unknown interaction', { status: 404 })
+          : otherwise(input, init),
+      );
+    });
+
+    it('stops the radio it started, without logging a crash', async () => {
+      await run('jazz');
+
+      expect(play).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(callbacks()).toEqual([
+        { type: InteractionResponseType.DeferredChannelMessageWithSource },
+      ]);
+      expect(edits()).toEqual([]);
+      expect(console.error).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Command failed' }),
+      );
+    });
+
+    it('leaves a radio that was already playing alone', async () => {
+      isPlaying.mockResolvedValue(true);
+
+      await run('jazz');
+
+      expect(play).toHaveBeenCalledOnce();
+      expect(stop).not.toHaveBeenCalled();
+    });
+
+    it('logs when the radio it started cannot be stopped', async () => {
+      stop.mockRejectedValue(new Error('Gateway unavailable'));
+
+      await run('jazz');
+
+      expect(console.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Radio cleanup after refused deferral failed',
+          guildId: '300',
+          error: expect.objectContaining({ message: 'Gateway unavailable' }),
+        }),
+      );
+    });
   });
 
   it('stops and replies without "thinking", even when Discord is slow to accept the reply', async () => {

@@ -8,6 +8,7 @@ import {
 } from 'discord-api-types/v10';
 import { discordFetch } from '../discord.ts';
 import type { Env } from '../env.ts';
+import { log } from '../log.ts';
 import { findStation, stationChoices } from '../radio/stations.ts';
 import { CommandError, type SlashCommand } from './command.ts';
 
@@ -66,10 +67,26 @@ export const radio = {
       voiceChannel(env, guildId, userId, signal),
       findStation(String(input?.value ?? '').trim(), signal),
     ]);
-    await acknowledge?.();
-    await radioPlayer.stop();
-    const reason = await guildRadio.play(guildId, channelId, station);
-    if (reason) throw new CommandError(reason);
+    const acknowledging = acknowledge?.();
+    const starting = Promise.all([guildRadio.isPlaying(), radioPlayer.stop()]).then(
+      async ([wasPlaying]) => ({
+        wasPlaying,
+        reason: await guildRadio.play(guildId, channelId, station),
+      }),
+    );
+    const [acknowledged, started] = await Promise.allSettled([acknowledging, starting]);
+    if (acknowledged.status === 'rejected') {
+      if (started.status === 'fulfilled' && !started.value.wasPlaying) {
+        await guildRadio
+          .stop()
+          .catch((error: unknown) =>
+            log.error('Radio cleanup after refused deferral failed', { guildId, error }),
+          );
+      }
+      throw acknowledged.reason;
+    }
+    if (started.status === 'rejected') throw started.reason;
+    if (started.value.reason) throw new CommandError(started.value.reason);
     return { content: `Playing **${escapeMarkdown(station.name)}** in <#${channelId}>.` };
   },
 } satisfies SlashCommand;

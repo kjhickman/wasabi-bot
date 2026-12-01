@@ -375,10 +375,11 @@ describe('replyToMessage', () => {
     };
     const streamUrl = 'http://stream.example.com/rock.mp3';
     const play = vi.fn().mockResolvedValue(undefined);
+    const isPlaying = vi.fn().mockResolvedValue(false);
     const radioPlayerStop = vi.fn().mockResolvedValue(false);
     const radioEnv = {
       DISCORD_BOT_TOKEN: token,
-      RADIO: { getByName: (name: string) => (name === '1' ? { play } : undefined) },
+      RADIO: { getByName: (name: string) => (name === '1' ? { play, isPlaying } : undefined) },
       RADIO_PLAYER: {
         getByName: (name: string) => (name === '1' ? { stop: radioPlayerStop } : undefined),
       },

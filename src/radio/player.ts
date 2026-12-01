@@ -14,6 +14,8 @@ const PORT = 8080;
 const CALLBACK_HOST = 'player.internal';
 const WATCHDOG_MS = 30_000;
 const START_TIMEOUT_MS = 30_000;
+const STATUS_POLL_START_MS = 50;
+const STATUS_POLL_MAX_MS = 250;
 const REQUEST_TIMEOUT_MS = 5_000;
 const PLAY_TIMEOUT_MS = 60_000;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1_000;
@@ -84,6 +86,10 @@ export class Radio extends DurableObject<Env> {
     return playing !== null;
   }
 
+  isPlaying() {
+    return this.playing !== null;
+  }
+
   async voiceEvent(packet: GatewayVoiceStateUpdateDispatch | GatewayVoiceServerUpdateDispatch) {
     if (!this.ctx.container?.running) return;
     const playing = this.playing;
@@ -147,6 +153,7 @@ export class Radio extends DurableObject<Env> {
     container.start({ image, instance: 'standard-1', enableInternet: true });
     await this.watch();
     const deadline = Date.now() + START_TIMEOUT_MS;
+    let pollMs = STATUS_POLL_START_MS;
     while (
       !(await this.request('/status').then(
         (response) => response.ok,
@@ -156,7 +163,8 @@ export class Radio extends DurableObject<Env> {
       if (!container.running || Date.now() > deadline) {
         throw new Error('The container did not become healthy.');
       }
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      pollMs = Math.min(pollMs * 1.5, STATUS_POLL_MAX_MS);
     }
   }
 
