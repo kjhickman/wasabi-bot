@@ -331,15 +331,28 @@ describe('Gateway in workerd', () => {
     expect((await discordState()).discoveries).toBe(1);
   }, 15_000);
 
-  it('stays started when its lifecycle was saved as enabled', async () => {
-    createRuntime();
-    await (await runtime!.dispatchFetch('https://bot.test/_test/legacy-lifecycle')).text();
-    await (await runtime!.dispatchFetch('https://bot.test/_test/crash')).text();
-    await reconcile();
-    await connected();
+  it.each([true, false])(
+    'fills in and saves the time limit of a stored lifecycle that predates it, started: %s',
+    async (started) => {
+      createRuntime('staging');
+      await (
+        await runtime!.dispatchFetch(
+          `https://bot.test/_test/lifecycle-without-stop-at?started=${started}`,
+        )
+      ).text();
+      await (await runtime!.dispatchFetch('https://bot.test/_test/crash')).text();
 
-    expect((await status()).started).toBe(true);
-  }, 15_000);
+      const stored = await (
+        await runtime!.dispatchFetch('https://bot.test/_test/stored-lifecycle')
+      ).json();
+      expect(stored).toMatchObject({ started, stopAt: started ? expect.any(Number) : null });
+      expect(await status()).toMatchObject({
+        started,
+        stopAt: started ? expect.any(String) : null,
+      });
+    },
+    15_000,
+  );
 
   it('restores the resume URL, session and checkpointed sequence after a DO reset', async () => {
     createRuntime();

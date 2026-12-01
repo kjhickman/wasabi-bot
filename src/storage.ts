@@ -3,7 +3,6 @@ import { migrateUsage, pruneUsage } from './usage.ts';
 const SEEN_TTL_MS = 15 * 60 * 1_000;
 
 export function migrate(sql: SqlStorage) {
-  sql.exec('DROP TABLE IF EXISTS interactions');
   sql.exec('CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)');
   migrateUsage(sql);
   sql.exec(

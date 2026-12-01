@@ -38,11 +38,6 @@ export class RadioPlayer extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const legacy = ctx.storage.kv.get<Playing>('session');
-    if (legacy) {
-      ctx.storage.kv.put('playing', legacy);
-      ctx.storage.kv.delete('session');
-    }
     if (ctx.container?.running) void ctx.blockConcurrencyWhile(() => this.watch());
   }
 

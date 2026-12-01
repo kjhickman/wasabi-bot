@@ -23,7 +23,7 @@ import {
   type Session,
 } from './connection.ts';
 import { asksBot, handleEvent, type EventContext } from './events.ts';
-import { gateway, GATEWAY_NAME } from './stub.ts';
+import { gateway } from './stub.ts';
 import { countListeners } from './voice-states.ts';
 
 const WATCHDOG_MS = 30_000;
@@ -60,7 +60,8 @@ export class DiscordGateway extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
+    const stored = ctx.storage.kv.get<Lifecycle>('lifecycle');
+    this.lifecycle = stored ?? {
       started: env.GATEWAY_MODE === 'prod',
       stopAt: null,
       session: null,
@@ -69,10 +70,10 @@ export class DiscordGateway extends DurableObject<Env> {
       identifyAfter: 0,
       error: null,
     };
-    const { enabled, ...saved } = this.lifecycle as Lifecycle & { enabled?: boolean };
-    if (enabled !== undefined) this.lifecycle = { ...saved, started: enabled };
-    this.lifecycle.stopAt ??= this.lifecycle.started ? this.timeLimit() : null;
-    if (this.lifecycle.session && !this.lifecycle.session.user) this.lifecycle.session = null;
+    if (stored?.stopAt === undefined) {
+      this.lifecycle.stopAt = this.lifecycle.started ? this.timeLimit() : null;
+      this.save();
+    }
     migrate(ctx.storage.sql);
   }
 
@@ -118,10 +119,6 @@ export class DiscordGateway extends DurableObject<Env> {
   }
 
   async ensureConnected() {
-    if (this.ctx.id.name !== GATEWAY_NAME) {
-      await this.ctx.storage.deleteAll();
-      return this.status();
-    }
     if (!this.lifecycle.started) return this.status();
     if (this.lifecycle.stopAt !== null && Date.now() >= this.lifecycle.stopAt) {
       log.info('Gateway reached its time limit');
