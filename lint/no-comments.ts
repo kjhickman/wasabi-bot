@@ -17,7 +17,7 @@ const noComments = defineRule({
   meta: {
     messages: {
       comment:
-        'Comments are banned. Make the code say it, or record the decision in docs/adr/. The delete-comment skill walks through it.',
+        'Comments are banned. Make the code or a test name say it, or record a decision that passes the ADR bar in docs/adr/. The delete-comment skill walks through it.',
       gone: 'This comment is gone, so delete it from lint/comments-baseline.json: "{{text}}"',
     },
   },
