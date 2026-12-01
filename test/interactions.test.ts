@@ -17,6 +17,7 @@ import { ModerationBlockedError } from '../src/openai.ts';
 import { createUsage, type Usage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
+import { payloadOf } from './fixtures/messages.ts';
 import { fakeOpenAI } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
@@ -77,11 +78,7 @@ function editRequests() {
 }
 
 function edits() {
-  return editRequests().map(([, init]) =>
-    init!.body instanceof FormData
-      ? JSON.parse(init!.body.get('payload_json') as string)
-      : JSON.parse(init!.body as string),
-  );
+  return editRequests().map(([, init]) => payloadOf(init!.body));
 }
 
 function span(name: string) {
@@ -528,7 +525,7 @@ describe('replying with files', () => {
     const [[, init]] = calls as [[unknown, RequestInit]];
     const body = init.body as FormData;
     expect(body).toBeInstanceOf(FormData);
-    expect(JSON.parse(body.get('payload_json') as string)).toEqual({
+    expect(payloadOf(body)).toEqual({
       type: InteractionResponseType.ChannelMessageWithSource,
       data: {
         content: 'here',

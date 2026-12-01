@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { payloadOf } from './messages.ts';
 
 const DISCORD_EPOCH_MS = 1_420_070_400_000n;
 
@@ -30,7 +31,7 @@ async function messagePayload(request: Request) {
         bytes: [...new Uint8Array(await (file as File).arrayBuffer())],
       })),
   );
-  return { body: JSON.parse(form.get('payload_json') as string) as unknown, files };
+  return { body: payloadOf(form) as unknown, files };
 }
 
 export class FakeDiscord extends DurableObject {

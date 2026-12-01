@@ -19,6 +19,7 @@ import type { CallOptions, ModelResponse } from '../src/openai.ts';
 import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
 import { chooseArgs, snowflake } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
+import { payloadOf, postedReply } from './fixtures/messages.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
@@ -98,10 +99,7 @@ function sentPost() {
 }
 
 function sentReply() {
-  const { body } = sentPost();
-  return JSON.parse(
-    body instanceof FormData ? (body.get('payload_json') as string) : (body as string),
-  );
+  return payloadOf(sentPost().body);
 }
 
 function options(extra: Partial<ChatOptions> = {}): ChatOptions {
@@ -114,22 +112,6 @@ function createdPacket(message: object) {
     t: GatewayDispatchEvents.MessageCreate,
     d: message,
   } as unknown as GatewayDispatchPayload;
-}
-
-function postedReply(path: string, init: RequestInit) {
-  const payload = JSON.parse(
-    init.body instanceof FormData
-      ? (init.body.get('payload_json') as string)
-      : (init.body as string),
-  );
-  return {
-    id: String(nextReplyId++),
-    channel_id: path.split('/').at(-2),
-    author: bot,
-    content: payload.content,
-    mentions: [],
-    attachments: [],
-  };
 }
 
 function radioCommandEnv(guildRadio: object, radioPlayerStop = vi.fn().mockResolvedValue(false)) {
@@ -174,7 +156,9 @@ beforeEach(() => {
       return new Response(new Uint8Array([137, 80, 78, 71]));
     }
     if (path.includes('/messages?')) return historyResponse.clone();
-    if (init?.method === 'POST') return Response.json(postedReply(path, init));
+    if (init?.method === 'POST') {
+      return Response.json(postedReply(path, init, String(nextReplyId++), bot));
+    }
     return Response.json({ id: 'reply' });
   });
   vi.stubGlobal('fetch', fetchMock);

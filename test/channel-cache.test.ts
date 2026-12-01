@@ -5,6 +5,7 @@ import type { CommandEnv } from '../src/env.ts';
 import { ChannelCache } from '../src/gateway/channel-cache.ts';
 import { handleEvent, type EventContext } from '../src/gateway/events.ts';
 import { createUsage, type Usage } from '../src/usage.ts';
+import { postedReply } from './fixtures/messages.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
@@ -60,22 +61,6 @@ function deliver(t: string, d: object) {
   return handleEvent(packet, context);
 }
 
-function postedReply(path: string, init: RequestInit) {
-  const payload = JSON.parse(
-    init.body instanceof FormData
-      ? (init.body.get('payload_json') as string)
-      : (init.body as string),
-  );
-  return {
-    id: String(nextReplyId++),
-    channel_id: path.split('/').at(-2),
-    author: bot,
-    content: payload.content,
-    mentions: [],
-    attachments: [],
-  };
-}
-
 function historyMessages(...messages: object[]) {
   return async () => Response.json(messages);
 }
@@ -90,7 +75,9 @@ beforeEach(() => {
     const path = String(url);
     if (path.endsWith('/typing')) return new Response(null, { status: 204 });
     if (path.includes('/messages?')) return historyFor(path);
-    if (init?.method === 'POST') return Response.json(postedReply(path, init));
+    if (init?.method === 'POST') {
+      return Response.json(postedReply(path, init, String(nextReplyId++), bot));
+    }
     return Response.json({ id: 'reply' });
   });
   vi.stubGlobal('fetch', fetchMock);
