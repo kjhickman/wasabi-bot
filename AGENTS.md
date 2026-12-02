@@ -1,6 +1,6 @@
 # AGENTS.md
 
-A Discord Gateway bot running on Cloudflare Workers. See `README.md` to run it locally and `docs/operating.md` for Staging and Releases.
+A Discord Gateway bot running on Cloudflare Workers. See `README.md` to run Dev and `docs/operating.md` for Staging and Releases.
 
 ## Stack
 
@@ -37,7 +37,7 @@ Prod is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrangler` t
 
 Staging is the `staging` env (Worker `discord-bot-staging`), with its own Discord application. The same commands work with `--env staging`, and `npm run staging -- status` shows its Gateway. Its Gateway is usually Stopped on purpose, and it stops itself 2 hours after a start; don't start it unless the user asks.
 
-Local dev records the Worker's traces. When reproducing a bug with `npm run dev`, read `docs/agents/local-explorer.md` to query them.
+Dev records the Worker's traces. When reproducing a bug with `npm run dev`, read `docs/agents/local-explorer.md` to query them.
 
 ## Working here
 
@@ -46,7 +46,7 @@ Local dev records the Worker's traces. When reproducing a bug with `npm run dev`
 - Commit messages are one line starting lowercase: aim for 50 characters, 72 at most, no body. End with `, refs #n` when the work has an issue. The commit-msg hook enforces all but the ref.
 - Write code without comments: carry the why in names and test names. Record a decision in `docs/adr/` only when it passes the bar in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Lint enforces the ban; `lint/comments-baseline.json` only shrinks.
 - Pushing to `main` deploys to Staging. Pushing a `v*` tag on a commit on `main` deploys that Release to Prod. CI verifies the commit first, then runs `npm run deploy -- staging|prod`. Don't create or push tags unless the user asks.
-- Rolling back Prod means running CI on an earlier Release's tag: `gh workflow run ci.yml --ref <tag>`; see `docs/operating.md`. Only roll back when the user asks.
+- Rolling back Prod means running CI on an earlier Release's tag: `gh workflow run ci.yml --ref <tag>`. It works from `v0.2.0` on; see `docs/operating.md`. Only roll back when the user asks.
 - Dependencies are pinned to exact versions. When upgrading, pin `wrangler` and `miniflare` to the exact versions `@cloudflare/vite-plugin` depends on, and pin `tsrs` and the `vite` and `vitest` overrides to the versions `vite-plus` depends on. This keeps one copy of each in the tree. `npm ls wrangler miniflare tsrs vitest vite` confirms it.
 
 ## Agent skills

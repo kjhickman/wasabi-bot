@@ -9,11 +9,11 @@ You need:
 - Node 24
 - Docker running (Docker Desktop or Colima)
 - An OpenAI API key
-- A Discord application for development, with the Server Members and Message Content intents turned on and its bot invited to a test Guild
+- A Discord application for Dev, with the Server Members and Message Content intents turned on and its bot invited to a test Guild
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars   # dev application's bot token, your OpenAI key, any string for GATEWAY_CONTROL_TOKEN
+cp .dev.vars.example .dev.vars   # fill in the Dev application's bot token, your OpenAI key, any string for GATEWAY_CONTROL_TOKEN
 npm run dev
 ```
 
