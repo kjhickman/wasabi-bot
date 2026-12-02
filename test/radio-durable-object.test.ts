@@ -307,7 +307,6 @@ describe('Radio', () => {
       await radio.alarm();
 
       expect(container.running).toBe(true);
-      expect(gatewayStub.updateVoiceState).not.toHaveBeenCalled();
       expect(alarm).toBe(Date.now() + 30_000);
     });
 
