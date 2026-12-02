@@ -6,7 +6,6 @@ import {
   MessageFlags,
   type APIChatInputApplicationCommandInteractionData,
   type APIInteraction,
-  type GatewayDispatchPayload,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CommandError } from '../src/commands/command.ts';
@@ -17,7 +16,7 @@ import { handleInteraction } from '../src/gateway/interactions.ts';
 import { applyVoiceEvent } from '../src/gateway/voice-states.ts';
 import { findStation, searchStations, stationChoices } from '../src/radio/stations.ts';
 import { createUsage } from '../src/usage.ts';
-import { snowflake } from './fixtures/builders.ts';
+import { snowflake, voiceStateUpdate } from './fixtures/builders.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const JAZZ_STREAM = 'http://jking.cdnstream1.com/b22139_128mp3';
@@ -102,13 +101,11 @@ function handle(command: APIInteraction) {
 }
 
 function joinVoice(guildId: string, userId: string, channelId: string) {
-  const packet = {
-    op: 0,
-    s: 1,
-    t: 'VOICE_STATE_UPDATE',
-    d: { guild_id: guildId, user_id: userId, channel_id: channelId },
-  } as GatewayDispatchPayload;
-  return applyVoiceEvent(packet, { sql, botId: '100', radio: fakeEnv.RADIO });
+  return applyVoiceEvent(voiceStateUpdate(guildId, userId, channelId), {
+    sql,
+    botId: '100',
+    radio: fakeEnv.RADIO,
+  });
 }
 
 function callbacks() {

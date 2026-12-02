@@ -6,6 +6,7 @@ import {
   cachedVoiceChannel,
   countListeners,
 } from '../src/gateway/voice-states.ts';
+import { voiceStateUpdate } from './fixtures/builders.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const BOT_ID = '100';
@@ -14,9 +15,12 @@ const getByName = vi.fn(() => ({ voiceEvent }));
 const radio = { getByName } as unknown as Env['RADIO'];
 let sql: SqlStorage;
 
-function deliver(t: string, d: object) {
-  const packet = { op: 0, s: 1, t, d } as GatewayDispatchPayload;
+function apply(packet: GatewayDispatchPayload) {
   return applyVoiceEvent(packet, { sql, botId: BOT_ID, radio });
+}
+
+function deliver(t: string, d: object) {
+  return apply({ op: 0, s: 1, t, d } as GatewayDispatchPayload);
 }
 
 function listeners(channelId = '400') {
@@ -31,11 +35,7 @@ function guild(...states: [userId: string, channelId: string][]) {
 }
 
 function voice(userId: string, channelId: string | null) {
-  return deliver('VOICE_STATE_UPDATE', {
-    guild_id: '300',
-    user_id: userId,
-    channel_id: channelId,
-  });
+  return apply(voiceStateUpdate('300', userId, channelId));
 }
 
 beforeEach(() => {

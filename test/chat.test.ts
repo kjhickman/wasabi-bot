@@ -17,7 +17,7 @@ import { ChannelCache } from '../src/gateway/channel-cache.ts';
 import { applyVoiceEvent } from '../src/gateway/voice-states.ts';
 import type { CallOptions, ModelResponse } from '../src/openai.ts';
 import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
-import { chooseArgs, snowflake } from './fixtures/builders.ts';
+import { chooseArgs, snowflake, voiceStateUpdate } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
 import { payloadOf, postedReply } from './fixtures/messages.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
@@ -112,14 +112,6 @@ function createdPacket(message: object) {
     t: GatewayDispatchEvents.MessageCreate,
     d: message,
   } as unknown as GatewayDispatchPayload;
-}
-
-function joinVoice(userId: string, channelId: string) {
-  const packet = {
-    t: GatewayDispatchEvents.VoiceStateUpdate,
-    d: { guild_id: '1', user_id: userId, channel_id: channelId },
-  } as unknown as GatewayDispatchPayload;
-  return applyVoiceEvent(packet, { sql, botId: BOT_ID, radio: {} as Env['RADIO'] });
 }
 
 function radioCommandEnv(guildRadio: object) {
@@ -487,7 +479,11 @@ describe('replyToMessage', () => {
   });
 
   it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
-    await joinVoice(kyle.id, '401');
+    await applyVoiceEvent(voiceStateUpdate('1', kyle.id, '401'), {
+      sql,
+      botId: BOT_ID,
+      radio: {} as Env['RADIO'],
+    });
     const play = vi.fn().mockResolvedValue(undefined);
     const isPlaying = vi.fn().mockResolvedValue(false);
     respond = () =>
