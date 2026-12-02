@@ -33,30 +33,21 @@ export const caption = {
       throw new CommandError('That image is too big. Upload one under 10 MB.');
     }
 
-    const downloadFailed = new AbortController();
-    const [file, text] = await Promise.all([
-      inChat
-        ? undefined
-        : download(image, signal).catch((error: unknown) => {
-            log.error('Caption download failed', { error });
-            downloadFailed.abort();
-            return undefined;
-          }),
-      writeCaption(openai, image.url, AbortSignal.any([signal, downloadFailed.signal])).catch(
-        (error: unknown) => {
-          if (!downloadFailed.signal.aborted) log.error('Caption failed', { error });
-          return '';
-        },
-      ),
-    ]);
-    if (!text || (!inChat && !file)) {
-      throw new CommandError("I couldn't think of a caption. Try again.");
-    }
-    return { content: text.slice(0, MAX_MESSAGE_LENGTH), files: file ? [file] : [] };
+    const file = await download(image, signal).catch((error: unknown) => {
+      log.error('Caption download failed', { error });
+      return undefined;
+    });
+    if (!file) throw new CommandError("I couldn't think of a caption. Try again.");
+    const text = await writeCaption(openai, await dataUrl(file), signal).catch((error: unknown) => {
+      log.error('Caption failed', { error });
+      return '';
+    });
+    if (!text) throw new CommandError("I couldn't think of a caption. Try again.");
+    return { content: text.slice(0, MAX_MESSAGE_LENGTH), files: inChat ? [] : [file] };
   },
 } satisfies SlashCommand;
 
-async function writeCaption(openai: OpenAIClient, url: string, signal: AbortSignal) {
+async function writeCaption(openai: OpenAIClient, imageUrl: string, signal: AbortSignal) {
   const response = await openai.respond(
     {
       instructions:
@@ -64,13 +55,24 @@ async function writeCaption(openai: OpenAIClient, url: string, signal: AbortSign
       input: [
         {
           role: 'user',
-          content: [{ type: 'input_image', image_url: url, detail: 'auto' }],
+          content: [{ type: 'input_image', image_url: imageUrl, detail: 'auto' }],
         },
       ],
-      reasoning: { effort: 'low' },
+      reasoning: { effort: 'none' },
       max_output_tokens: 1_000,
     },
     { signal },
   );
   return response.output_text.trim();
+}
+
+const BASE64_CHUNK_BYTES = 0x8000;
+
+async function dataUrl(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let start = 0; start < bytes.length; start += BASE64_CHUNK_BYTES) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + BASE64_CHUNK_BYTES));
+  }
+  return `data:${file.type};base64,${btoa(binary)}`;
 }

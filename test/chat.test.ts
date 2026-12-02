@@ -710,8 +710,8 @@ describe('replyToMessage', () => {
       await replyToMessage(captionThis(extra), options());
 
       const url = `https://cdn.discordapp.com/attachments/42/${id}/${id}.png`;
-      expect(downloads()).toEqual([]);
-      expect(JSON.stringify(requests()[1]!.input)).toContain(url);
+      expect(downloads()).toEqual([url]);
+      expect(JSON.stringify(requests()[1]!.input)).toContain('data:image/png;base64,iVBORw==');
       expect(requests()[2]!.input.at(-1)).toMatchObject({
         type: 'function_call_output',
         output: 'Me when the build passes',

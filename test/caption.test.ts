@@ -15,6 +15,7 @@ import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
 const fetchMock = vi.fn<typeof fetch>();
 const url = 'https://cdn.discordapp.com/ephemeral-attachments/1/700/cat.png';
 const png = [137, 80, 78, 71];
+const inlinePng = 'data:image/png;base64,iVBORw==';
 const imageOption: APIApplicationCommandInteractionDataOption = {
   type: ApplicationCommandOptionType.Attachment,
   name: 'image',
@@ -63,7 +64,7 @@ afterEach(() => {
 });
 
 describe('/caption', () => {
-  it('captions the image by URL, re-posting a downloaded copy since slash command uploads are temporary', async () => {
+  it('captions the image inline, re-posting the downloaded copy since slash command uploads are temporary', async () => {
     respond = () => textResponse('  When the code works on the first try  ');
 
     const response = await run();
@@ -83,21 +84,21 @@ describe('/caption', () => {
           input: [
             {
               role: 'user',
-              content: [{ type: 'input_image', image_url: url, detail: 'auto' }],
+              content: [{ type: 'input_image', image_url: inlinePng, detail: 'auto' }],
             },
           ],
+          reasoning: { effort: 'none' },
         }),
       },
     ]);
   });
 
-  it('captions the image by URL from a chat reply without downloading it', async () => {
+  it('captions the image inline from a chat reply without attaching it', async () => {
     respond = () => textResponse('Me when the build passes');
 
     const response = await run(undefined, undefined, { inChat: true });
 
     expect(response).toEqual({ content: 'Me when the build passes', files: [] });
-    expect(fetchMock).not.toHaveBeenCalled();
     expect(openai.calls).toEqual([
       {
         operation: 'respond',
@@ -105,7 +106,7 @@ describe('/caption', () => {
           input: [
             {
               role: 'user',
-              content: [{ type: 'input_image', image_url: url, detail: 'auto' }],
+              content: [{ type: 'input_image', image_url: inlinePng, detail: 'auto' }],
             },
           ],
         }),
@@ -113,11 +114,23 @@ describe('/caption', () => {
     ]);
   });
 
-  it('gives up on a failed caption from a chat reply without downloading the image', async () => {
+  it('inlines a large image byte for byte', async () => {
+    const bytes = Uint8Array.from({ length: 200_000 }, (_, index) => index % 256);
+    download = () => new Response(bytes, { headers: { 'Content-Type': 'image/png' } });
+
+    await run(undefined, { '700': { ...attachment, size: bytes.length } });
+
+    const [call] = openai.calls as { body: { input: { content: { image_url: string }[] }[] } }[];
+    const imageUrl = call!.body.input[0]!.content[0]!.image_url;
+    expect(imageUrl.startsWith('data:image/png;base64,')).toBe(true);
+    const decoded = atob(imageUrl.slice('data:image/png;base64,'.length));
+    expect(Uint8Array.from(decoded, (char) => char.charCodeAt(0))).toEqual(bytes);
+  });
+
+  it('gives up on a failed caption from a chat reply', async () => {
     respond = () => Promise.reject(new Error('Unauthorized'));
 
     await expect(run(undefined, undefined, { inChat: true })).rejects.toEqual(failure);
-    expect(fetchMock).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ message: 'Caption failed', error: expect.anything() }),
     );
@@ -177,18 +190,21 @@ describe('/caption', () => {
     expect(openai.calls).toEqual([]);
   });
 
-  it('stops waiting for OpenAI when the image download fails', async () => {
-    download = () => new Response('Not found', { status: 404 });
-    respond = () => new Promise(() => {});
+  it.each([false, true])(
+    'gives up without asking OpenAI when the image download fails (in chat: %s)',
+    async (inChat) => {
+      download = () => new Response('Not found', { status: 404 });
 
-    await expect(run()).rejects.toEqual(failure);
-    expect(console.error).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        message: 'Caption download failed',
-        error: expect.objectContaining({ message: 'Attachment download failed: 404' }),
-      }),
-    );
-  });
+      await expect(run(undefined, undefined, { inChat })).rejects.toEqual(failure);
+      expect(openai.calls).toEqual([]);
+      expect(console.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          message: 'Caption download failed',
+          error: expect.objectContaining({ message: 'Attachment download failed: 404' }),
+        }),
+      );
+    },
+  );
 
   it('handles a model provider error', async () => {
     respond = () => Promise.reject(new Error('Unauthorized'));
