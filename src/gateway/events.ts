@@ -19,7 +19,7 @@ import { applyVoiceEvent, cachedVoiceChannel, countListeners } from './voice-sta
 
 export type AsksBotEvent = GatewayInteractionCreateDispatch | GatewayMessageCreateDispatch;
 
-export interface EventsOptions {
+interface EventsOptions {
   sql: SqlStorage;
   env: Env;
   openai: OpenAIClient | undefined;
@@ -48,15 +48,17 @@ export function createEvents({
   return {
     receive(packet, bot) {
       histories.apply(packet);
-      const work = [
-        logFailure('Voice event failed', packet, () =>
+      const pending = [
+        logIfFails('Voice event failed', packet, () =>
           applyVoiceEvent(packet, { sql, botId: bot.id, radio: env.RADIO }),
         ),
       ];
       if (asksBot(packet, bot)) {
-        work.push(logFailure('Answering an event failed', packet, () => redispatch(packet, bot)));
+        pending.push(
+          logIfFails('Answering an event failed', packet, () => redispatch(packet, bot)),
+        );
       }
-      return Promise.all(work).then(() => undefined);
+      return Promise.all(pending).then(() => undefined);
     },
 
     async answer(packet, bot) {
@@ -87,7 +89,7 @@ function asksBot(packet: GatewayDispatchPayload, bot: APIUser): packet is AsksBo
   );
 }
 
-async function logFailure(
+async function logIfFails(
   message: string,
   packet: GatewayDispatchPayload,
   work: () => Promise<unknown>,

@@ -15,7 +15,6 @@ export function inProcessEvents({ sql = sqlStorage() } = {}) {
     voiceEvent: vi.fn(async () => undefined),
   };
   const env = {
-    GATEWAY_MODE: 'dev',
     DISCORD_BOT_TOKEN: 'bot-token',
     RADIO: { getByName: () => radio },
   } as unknown as Env;

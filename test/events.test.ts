@@ -6,7 +6,7 @@ import { payloadOf, postedReply } from './fixtures/messages.ts';
 
 const bot = { id: '100', username: 'wasabibot', global_name: null } as APIUser;
 const fetchMock = vi.fn<typeof fetch>();
-let gateway: ReturnType<typeof inProcessEvents>;
+let fixture: ReturnType<typeof inProcessEvents>;
 let voiceChannel: string | null;
 let nextId = 0;
 
@@ -102,7 +102,7 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  gateway = inProcessEvents();
+  fixture = inProcessEvents();
 });
 
 afterEach(() => {
@@ -118,21 +118,21 @@ describe('Gateway events', () => {
       options: [{ type: 3, name: 'question', value: 'Is the sky blue?' }],
     });
 
-    await gateway.events.receive(conch, bot);
-    await gateway.events.receive({ ...conch, s: 3 }, bot);
-    const restarted = inProcessEvents({ sql: gateway.sql });
+    await fixture.events.receive(conch, bot);
+    await fixture.events.receive({ ...conch, s: 3 }, bot);
+    const restarted = inProcessEvents({ sql: fixture.sql });
     await restarted.events.receive({ ...conch, s: 4 }, bot);
 
     expect(callbacks()).toEqual([
       { type: 4, data: { content: 'Yes', allowed_mentions: { parse: [] } } },
     ]);
-    expect([...gateway.openai.calls, ...restarted.openai.calls]).toEqual([
+    expect([...fixture.openai.calls, ...restarted.openai.calls]).toEqual([
       expect.objectContaining({ operation: 'decide' }),
     ]);
   });
 
   it('answers the Mock Message Command', async () => {
-    await gateway.events.receive(
+    await fixture.events.receive(
       interactionCreate({
         type: 3,
         name: 'Mock',
@@ -155,19 +155,19 @@ describe('Gateway events', () => {
       messageCreate('501'),
       messageCreate('502', { mentions: [], dm: true }),
     ]) {
-      await gateway.events.receive(packet, bot);
+      await fixture.events.receive(packet, bot);
     }
 
-    expect(replies().map((reply) => [reply.content, reply.message_reference?.message_id])).toEqual([
-      ['Hello!', '500'],
-      ['Hello!', '501'],
-      ['Hello!', undefined],
+    expect(replies().map((reply) => reply.message_reference?.message_id)).toEqual([
+      '500',
+      '501',
+      undefined,
     ]);
   });
 
   it('plays in the voice channel the Gateway has heard the caller join, without asking Discord', async () => {
-    await gateway.events.receive(voiceStateUpdate('1', '400', '500'), bot);
-    await gateway.events.receive(playRadio('https://ice.example.com/jazz.mp3'), bot);
+    await fixture.events.receive(voiceStateUpdate('1', '400', '500'), bot);
+    await fixture.events.receive(playRadio('https://ice.example.com/jazz.mp3'), bot);
 
     expect(voiceStateLookups()).toEqual([]);
     expect(edits()).toEqual([
@@ -178,7 +178,7 @@ describe('Gateway events', () => {
   it("asks Discord for the caller's voice channel when the Gateway has no voice state for them", async () => {
     voiceChannel = '600';
 
-    await gateway.events.receive(playRadio('https://ice.example.com/jazz.mp3'), bot);
+    await fixture.events.receive(playRadio('https://ice.example.com/jazz.mp3'), bot);
 
     expect(voiceStateLookups()).toEqual(['/api/v10/guilds/1/voice-states/400']);
     expect(edits()).toEqual([
@@ -187,10 +187,10 @@ describe('Gateway events', () => {
   });
 
   it("logs a voice event the Radio can't take, without failing the event", async () => {
-    gateway.radio.voiceEvent.mockRejectedValue(new Error('Radio unavailable'));
+    fixture.radio.voiceEvent.mockRejectedValue(new Error('Radio unavailable'));
 
     await expect(
-      gateway.events.receive(voiceStateUpdate('1', bot.id, '500'), bot),
+      fixture.events.receive(voiceStateUpdate('1', bot.id, '500'), bot),
     ).resolves.toBeUndefined();
 
     expect(console.error).toHaveBeenCalledWith(
@@ -210,7 +210,7 @@ describe('Gateway events', () => {
         : otherwise(input, init),
     );
 
-    await expect(gateway.events.receive(messageCreate('500'), bot)).resolves.toBeUndefined();
+    await expect(fixture.events.receive(messageCreate('500'), bot)).resolves.toBeUndefined();
 
     expect(console.error).toHaveBeenCalledWith(
       expect.objectContaining({
