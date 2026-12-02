@@ -4,10 +4,11 @@ import { log, preview } from '../log.ts';
 import { ModerationBlockedError } from '../openai.ts';
 import { CommandError, type SlashCommand } from './command.ts';
 
+const IMAGE_FORMAT = 'webp';
 const IMAGE_OPTIONS = {
   size: 'auto',
   quality: 'medium',
-  output_format: 'webp',
+  output_format: IMAGE_FORMAT,
   output_compression: 80,
 } as const;
 const EDITABLE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -88,7 +89,7 @@ async function respond(prompt: string, create: () => Promise<Uint8Array>) {
     const bytes = await create();
     return {
       content: `> ${prompt.replace(/\s+/g, ' ')}`,
-      files: [new File([bytes], 'image.webp', { type: 'image/webp' })],
+      files: [new File([bytes], `image.${IMAGE_FORMAT}`, { type: `image/${IMAGE_FORMAT}` })],
     };
   } catch (error) {
     if (error instanceof ModerationBlockedError) {
