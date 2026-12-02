@@ -26,7 +26,6 @@ interface DiscordState {
   commandSyncs: unknown[];
   historyReads: number;
   responseInputs: ResponseInputItem[][];
-  voiceStateLookups: string[];
 }
 
 interface Status {

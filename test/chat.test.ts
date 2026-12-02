@@ -12,11 +12,10 @@ import { conch as conchCommand } from '../src/commands/conch.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
 import { messageReader } from '../src/discord.ts';
-import { commandEnv, type CommandEnv, type Env } from '../src/env.ts';
-import { applyVoiceEvent } from '../src/gateway/voice-states.ts';
+import type { CommandEnv } from '../src/env.ts';
 import type { CallOptions, ModelResponse } from '../src/openai.ts';
 import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
-import { chooseArgs, snowflake, voiceStateUpdate } from './fixtures/builders.ts';
+import { chooseArgs, snowflake } from './fixtures/builders.ts';
 import { spans } from './fixtures/cloudflare-workers.ts';
 import { payloadOf, postedReply } from './fixtures/messages.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
@@ -107,13 +106,11 @@ function options(extra: Partial<ChatOptions> = {}): ChatOptions {
 }
 
 function radioCommandEnv(guildRadio: object) {
-  return commandEnv(
-    {
-      DISCORD_BOT_TOKEN: token,
-      RADIO: { getByName: (name: string) => (name === '1' ? guildRadio : undefined) },
-    } as unknown as Env,
-    sql,
-  );
+  return {
+    DISCORD_BOT_TOKEN: token,
+    RADIO: { getByName: (name: string) => (name === '1' ? guildRadio : undefined) },
+    cachedVoiceChannel: () => undefined,
+  } as unknown as CommandEnv;
 }
 
 function chatSpan() {
@@ -452,62 +449,6 @@ describe('replyToMessage', () => {
       url: streamUrl,
     });
     expect(sentReply().content).toBe('Cranking up Classic Rock 109!\n-# used /radio play');
-  });
-
-  it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
-    await applyVoiceEvent(voiceStateUpdate('1', kyle.id, '401'), {
-      sql,
-      botId: BOT_ID,
-      radio: {} as Env['RADIO'],
-    });
-    const play = vi.fn().mockResolvedValue(undefined);
-    const isPlaying = vi.fn().mockResolvedValue(false);
-    respond = () =>
-      toolCalls([
-        'radio_play',
-        { station: 'http://stream.example.com/rock.mp3', reply_with_result: true },
-      ]);
-
-    await replyToMessage(
-      mention,
-      options({ runner: createRunner(radioCommandEnv({ play, isPlaying }), usage) }),
-    );
-
-    expect(calls('/voice-states/')).toEqual([]);
-    expect(play).toHaveBeenCalledExactlyOnceWith('1', '401', {
-      name: 'stream.example.com',
-      url: 'http://stream.example.com/rock.mp3',
-    });
-    expect(sentReply().content).toBe(
-      'Playing **stream.example.com** in <#401>.\n-# used /radio play',
-    );
-  });
-
-  it('asks Discord for the caller’s voice channel when the Gateway has no record of it', async () => {
-    const play = vi.fn().mockResolvedValue(undefined);
-    const isPlaying = vi.fn().mockResolvedValue(false);
-    const otherwise = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation(async (input, init) =>
-      new URL(String(input)).pathname === '/api/v10/guilds/1/voice-states/200'
-        ? Response.json({ channel_id: '400' })
-        : otherwise(input, init),
-    );
-    respond = () =>
-      toolCalls([
-        'radio_play',
-        { station: 'http://stream.example.com/rock.mp3', reply_with_result: true },
-      ]);
-
-    await replyToMessage(
-      mention,
-      options({ runner: createRunner(radioCommandEnv({ play, isPlaying }), usage) }),
-    );
-
-    expect(calls('/voice-states/')).toHaveLength(1);
-    expect(play).toHaveBeenCalledExactlyOnceWith('1', '400', {
-      name: 'stream.example.com',
-      url: 'http://stream.example.com/rock.mp3',
-    });
   });
 
   it('tells the model the caller must join a voice channel when Discord has no voice state for them', async () => {

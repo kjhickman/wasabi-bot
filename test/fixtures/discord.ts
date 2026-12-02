@@ -13,7 +13,6 @@ interface Options {
   responseDelay: number;
   resumeStatus: number;
   commandsStatus: number;
-  voiceChannel: string | null;
 }
 
 async function messagePayload(request: Request) {
@@ -50,7 +49,6 @@ export class FakeDiscord extends DurableObject {
       responseDelay: 0,
       resumeStatus: 101,
       commandsStatus: 200,
-      voiceChannel: null,
     };
     if (url.pathname === '/configure') {
       this.ctx.storage.kv.put('options', {
@@ -73,7 +71,6 @@ export class FakeDiscord extends DurableObject {
         commandSyncs: this.ctx.storage.kv.get('commandSyncs') ?? [],
         historyReads: this.ctx.storage.kv.get<number>('historyReads') ?? 0,
         responseInputs: this.ctx.storage.kv.get<unknown[][]>('responseInputs') ?? [],
-        voiceStateLookups: this.ctx.storage.kv.get('voiceStateLookups') ?? [],
         connections: [...this.sockets].filter((socket) => socket.readyState === WebSocket.OPEN)
           .length,
       });
@@ -143,13 +140,6 @@ export class FakeDiscord extends DurableObject {
       edits.push({ method: request.method, path: url.pathname, body, files, at: Date.now() });
       this.ctx.storage.kv.put('edits', edits);
       return Response.json({ id: 'original' });
-    }
-    if (url.pathname.includes('/voice-states/')) {
-      const lookups = this.ctx.storage.kv.get<string[]>('voiceStateLookups') ?? [];
-      lookups.push(url.pathname);
-      this.ctx.storage.kv.put('voiceStateLookups', lookups);
-      if (!options.voiceChannel) return new Response('Unknown Voice State', { status: 404 });
-      return Response.json({ channel_id: options.voiceChannel });
     }
     if (url.pathname.endsWith('/typing')) return new Response(null, { status: 204 });
     if (url.pathname.endsWith('/messages')) {

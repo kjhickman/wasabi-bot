@@ -7,26 +7,20 @@ import {
   type RESTGetAPIGatewayBotResult,
   type RESTGetCurrentApplicationResult,
 } from 'discord-api-types/v10';
-import { Histories } from '../chat/history.ts';
-import { replyToMessage } from '../chat/index.ts';
 import { commands, messageCommands } from '../commands/index.ts';
-import { createRunner } from '../commands/runner.ts';
-import { discordFetch, messageReader } from '../discord.ts';
-import { commandEnv, type CommandEnv, type Env } from '../env.ts';
+import { discordFetch } from '../discord.ts';
+import type { Env } from '../env.ts';
 import { log } from '../log.ts';
-import { createOpenAI, type OpenAIClient } from '../openai.ts';
-import { claim, migrate, prune } from '../storage.ts';
-import { createUsage } from '../usage.ts';
+import { createOpenAI } from '../openai.ts';
+import { migrate, prune } from '../storage.ts';
 import {
   FATAL_CLOSE_CODES,
   GatewayConnection,
   RESUMABLE_CLOSE_CODE,
   type Session,
 } from './connection.ts';
-import { asksBot, type AsksBotEvent } from './events.ts';
-import { handleInteraction } from './interactions.ts';
+import { createEvents, type AsksBotEvent, type Events } from './events.ts';
 import { gateway } from './stub.ts';
-import { applyVoiceEvent, countListeners } from './voice-states.ts';
 
 const WATCHDOG_MS = 30_000;
 const MAX_BACKOFF_MS = 5 * 60 * 1_000;
@@ -59,15 +53,16 @@ export class DiscordGateway extends DurableObject<Env> {
   private generation = 0;
   private lastEvent: string | null = null;
   private commandsError: string | null = null;
-  private readonly openai: OpenAIClient | undefined;
-  private readonly histories: Histories;
-  private readonly commandsEnv: CommandEnv;
+  private readonly events: Events;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.openai = createOpenAI(env);
-    this.histories = new Histories(messageReader(env.DISCORD_BOT_TOKEN ?? ''));
-    this.commandsEnv = commandEnv(env, ctx.storage.sql);
+    this.events = createEvents({
+      sql: ctx.storage.sql,
+      env,
+      openai: createOpenAI(env),
+      redispatch: (packet, bot) => gateway(env).dispatch(packet, bot),
+    });
     this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
       started: env.GATEWAY_MODE === 'prod',
       stopAt: null,
@@ -113,21 +108,11 @@ export class DiscordGateway extends DurableObject<Env> {
   }
 
   listeners(guildId: string, channelId: string) {
-    const botId = this.lifecycle.session?.user.id ?? '';
-    return countListeners(this.ctx.storage.sql, guildId, channelId, botId);
+    return this.events.listeners(guildId, channelId, this.lifecycle.session?.user.id ?? '');
   }
 
-  async dispatch(packet: AsksBotEvent, bot: APIUser) {
-    const { sql } = this.ctx.storage;
-    if (!claim(sql, packet.d.id)) return;
-    const usage = createUsage(sql, this.openai);
-    const runner = createRunner(this.commandsEnv, usage);
-    if (packet.t === GatewayDispatchEvents.InteractionCreate) {
-      await handleInteraction(packet.d, { runner });
-      return;
-    }
-    const token = this.env.DISCORD_BOT_TOKEN ?? '';
-    await replyToMessage(packet.d, { bot, token, usage, runner, histories: this.histories });
+  dispatch(packet: AsksBotEvent, bot: APIUser) {
+    return this.events.answer(packet, bot);
   }
 
   async ensureConnected() {
@@ -199,7 +184,7 @@ export class DiscordGateway extends DurableObject<Env> {
     this.connecting = undefined;
     this.connection?.close(closeCode);
     this.connection = undefined;
-    this.histories.disconnected();
+    this.events.disconnected();
   }
 
   private retry() {
@@ -318,16 +303,7 @@ export class DiscordGateway extends DurableObject<Env> {
           this.update({ failures: 0, retryAt: 0, error: null });
         }
         if (!session) return;
-        const { user } = session;
-        this.histories.apply(packet);
-        this.ctx.waitUntil(
-          applyVoiceEvent(packet, {
-            sql: this.ctx.storage.sql,
-            botId: user.id,
-            radio: this.env.RADIO,
-          }),
-        );
-        if (asksBot(packet, user)) this.ctx.waitUntil(gateway(this.env).dispatch(packet, user));
+        this.ctx.waitUntil(this.events.receive(packet, session.user));
       },
       onClose: (code, resumable, reason) => {
         if (!this.lifecycle.started) return;

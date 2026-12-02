@@ -5,13 +5,103 @@ import {
   type GatewayInteractionCreateDispatch,
   type GatewayMessageCreateDispatch,
 } from 'discord-api-types/v10';
-import { addressesBot } from '../chat/index.ts';
+import { Histories } from '../chat/history.ts';
+import { addressesBot, replyToMessage } from '../chat/index.ts';
+import { createRunner } from '../commands/runner.ts';
+import { messageReader } from '../discord.ts';
+import type { CommandEnv, Env } from '../env.ts';
+import { log } from '../log.ts';
+import type { OpenAIClient } from '../openai.ts';
+import { claim } from '../storage.ts';
+import { createUsage } from '../usage.ts';
+import { handleInteraction } from './interactions.ts';
+import { applyVoiceEvent, cachedVoiceChannel, countListeners } from './voice-states.ts';
 
 export type AsksBotEvent = GatewayInteractionCreateDispatch | GatewayMessageCreateDispatch;
 
-export function asksBot(packet: GatewayDispatchPayload, bot: APIUser): packet is AsksBotEvent {
+export interface EventsOptions {
+  sql: SqlStorage;
+  env: Env;
+  openai: OpenAIClient | undefined;
+  redispatch(packet: AsksBotEvent, bot: APIUser): Promise<unknown>;
+  clock?: () => number;
+}
+
+export interface Events {
+  receive(packet: GatewayDispatchPayload, bot: APIUser): Promise<void>;
+  answer(packet: AsksBotEvent, bot: APIUser): Promise<void>;
+  listeners(guildId: string, channelId: string, botId: string): number;
+  disconnected(): void;
+}
+
+export function createEvents({
+  sql,
+  env,
+  openai,
+  redispatch,
+  clock = Date.now,
+}: EventsOptions): Events {
+  const token = env.DISCORD_BOT_TOKEN ?? '';
+  const histories = new Histories(messageReader(token));
+  const commandsEnv = commandEnv(env, sql);
+
+  return {
+    receive(packet, bot) {
+      histories.apply(packet);
+      const work = [
+        logFailure('Voice event failed', packet, () =>
+          applyVoiceEvent(packet, { sql, botId: bot.id, radio: env.RADIO }),
+        ),
+      ];
+      if (asksBot(packet, bot)) {
+        work.push(logFailure('Answering an event failed', packet, () => redispatch(packet, bot)));
+      }
+      return Promise.all(work).then(() => undefined);
+    },
+
+    async answer(packet, bot) {
+      if (!claim(sql, packet.d.id, clock())) return;
+      const usage = createUsage(sql, openai, clock);
+      const runner = createRunner(commandsEnv, usage);
+      if (packet.t === GatewayDispatchEvents.InteractionCreate) {
+        await handleInteraction(packet.d, { runner });
+        return;
+      }
+      await replyToMessage(packet.d, { bot, token, usage, runner, histories });
+    },
+
+    listeners(guildId, channelId, botId) {
+      return countListeners(sql, guildId, channelId, botId);
+    },
+
+    disconnected() {
+      histories.disconnected();
+    },
+  };
+}
+
+function asksBot(packet: GatewayDispatchPayload, bot: APIUser): packet is AsksBotEvent {
   return (
     packet.t === GatewayDispatchEvents.InteractionCreate ||
     (packet.t === GatewayDispatchEvents.MessageCreate && addressesBot(packet.d, bot))
   );
+}
+
+async function logFailure(
+  message: string,
+  packet: GatewayDispatchPayload,
+  work: () => Promise<unknown>,
+) {
+  try {
+    await work();
+  } catch (error) {
+    log.error(message, { event: packet.t, error });
+  }
+}
+
+function commandEnv({ OPENAI_API_KEY: _key, ...env }: Env, sql: SqlStorage): CommandEnv {
+  return {
+    ...env,
+    cachedVoiceChannel: (guildId, userId) => cachedVoiceChannel(sql, guildId, userId),
+  };
 }

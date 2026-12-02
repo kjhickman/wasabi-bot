@@ -11,12 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { CommandError } from '../src/commands/command.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
-import { commandEnv, type CommandEnv, type Env } from '../src/env.ts';
+import type { CommandEnv } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
-import { applyVoiceEvent } from '../src/gateway/voice-states.ts';
 import { findStation, searchStations, stationChoices } from '../src/radio/stations.ts';
 import { createUsage } from '../src/usage.ts';
-import { snowflake, voiceStateUpdate } from './fixtures/builders.ts';
+import { snowflake } from './fixtures/builders.ts';
 import { sqlStorage } from './fixtures/sql.ts';
 
 const JAZZ_STREAM = 'http://jking.cdnstream1.com/b22139_128mp3';
@@ -39,13 +38,15 @@ const fetchMock = vi.fn<typeof fetch>();
 const play = vi.fn();
 const stop = vi.fn();
 const isPlaying = vi.fn<() => Promise<boolean>>();
-const fakeEnv = {
+const gatewayVoiceChannels = new Map<string, string>();
+const env = {
   DISCORD_BOT_TOKEN: 'bot-token',
   RADIO: {
     getByName: (name: string) => (name === '300' ? { play, stop, isPlaying } : undefined),
   },
-} as unknown as Env;
-let env: CommandEnv;
+  cachedVoiceChannel: (guildId: string, userId: string) =>
+    gatewayVoiceChannels.get(`${guildId}/${userId}`),
+} as unknown as CommandEnv;
 let stations: object[];
 let tagged: object[];
 let voiceChannel: string | null;
@@ -101,11 +102,7 @@ function handle(command: APIInteraction) {
 }
 
 function joinVoice(guildId: string, userId: string, channelId: string) {
-  return applyVoiceEvent(voiceStateUpdate(guildId, userId, channelId), {
-    sql,
-    botId: '100',
-    radio: fakeEnv.RADIO,
-  });
+  gatewayVoiceChannels.set(`${guildId}/${userId}`, channelId);
 }
 
 function callbacks() {
@@ -126,7 +123,7 @@ beforeEach(() => {
   clock += HOUR;
   vi.useFakeTimers({ toFake: ['Date'], now: clock });
   sql = sqlStorage();
-  env = commandEnv(fakeEnv, sql);
+  gatewayVoiceChannels.clear();
   stations = [JAZZ];
   tagged = [];
   voiceChannel = '400';
@@ -485,7 +482,7 @@ describe('/radio', () => {
   });
 
   it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
-    await joinVoice('300', '200', '401');
+    joinVoice('300', '200', '401');
 
     const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
@@ -498,8 +495,8 @@ describe('/radio', () => {
   });
 
   it('asks Discord when the Gateway has no voice state for the caller in this server', async () => {
-    await joinVoice('300', '201', '401');
-    await joinVoice('301', '200', '402');
+    joinVoice('300', '201', '401');
+    joinVoice('301', '200', '402');
 
     await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
@@ -620,7 +617,7 @@ describe('/radio in Discord', () => {
   });
 
   it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
-    await joinVoice('300', '200', '401');
+    joinVoice('300', '200', '401');
 
     await run('jazz');
 
