@@ -2,55 +2,16 @@ import {
   GatewayDispatchEvents,
   type APIUser,
   type GatewayDispatchPayload,
+  type GatewayInteractionCreateDispatch,
+  type GatewayMessageCreateDispatch,
 } from 'discord-api-types/v10';
-import { addressesBot, replyToMessage, type ChatOptions } from '../chat/index.ts';
-import type { CommandEnv } from '../env.ts';
-import { claim } from '../storage.ts';
-import { handleInteraction, type InteractionOptions } from './interactions.ts';
-import { clearVoiceStates, replaceVoiceStates, saveVoiceState } from './voice-states.ts';
+import { addressesBot } from '../chat/index.ts';
 
-export function asksBot(packet: GatewayDispatchPayload, bot: APIUser) {
+export type BotRequest = GatewayInteractionCreateDispatch | GatewayMessageCreateDispatch;
+
+export function asksBot(packet: GatewayDispatchPayload, bot: APIUser): packet is BotRequest {
   return (
     packet.t === GatewayDispatchEvents.InteractionCreate ||
     (packet.t === GatewayDispatchEvents.MessageCreate && addressesBot(packet.d, bot))
   );
-}
-
-export interface EventContext extends ChatOptions, InteractionOptions {
-  env: CommandEnv;
-}
-
-export async function handleEvent(packet: GatewayDispatchPayload, context: EventContext) {
-  const { bot, env, sql, channelCache } = context;
-  if (packet.t === GatewayDispatchEvents.InteractionCreate) {
-    return handleInteraction(packet.d, context);
-  }
-  channelCache.apply(packet);
-  if (
-    packet.t === GatewayDispatchEvents.MessageCreate &&
-    addressesBot(packet.d, bot) &&
-    claim(sql, packet.d.id)
-  ) {
-    return replyToMessage(packet.d, context);
-  }
-  if (packet.t === GatewayDispatchEvents.Ready) {
-    channelCache.clear();
-    return clearVoiceStates(sql);
-  }
-  if (packet.t === GatewayDispatchEvents.GuildCreate) {
-    const states = 'voice_states' in packet.d ? packet.d.voice_states : [];
-    return replaceVoiceStates(sql, packet.d.id, states);
-  }
-  if (packet.t === GatewayDispatchEvents.GuildDelete) {
-    return replaceVoiceStates(sql, packet.d.id, []);
-  }
-  if (packet.t === GatewayDispatchEvents.VoiceStateUpdate && packet.d.guild_id) {
-    saveVoiceState(sql, packet.d.guild_id, packet.d);
-    if (packet.d.user_id === bot.id) {
-      return env.RADIO.getByName(packet.d.guild_id).voiceEvent(packet);
-    }
-  }
-  if (packet.t === GatewayDispatchEvents.VoiceServerUpdate) {
-    return env.RADIO.getByName(packet.d.guild_id).voiceEvent(packet);
-  }
 }

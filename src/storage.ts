@@ -1,3 +1,4 @@
+import { migrateVoiceStates } from './gateway/voice-states.ts';
 import { migrateUsage, pruneUsage } from './usage.ts';
 
 const SEEN_TTL_MS = 15 * 60 * 1_000;
@@ -5,9 +6,7 @@ const SEEN_TTL_MS = 15 * 60 * 1_000;
 export function migrate(sql: SqlStorage) {
   sql.exec('CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)');
   migrateUsage(sql);
-  sql.exec(
-    'CREATE TABLE IF NOT EXISTS voice_states (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, channel_id TEXT NOT NULL, PRIMARY KEY (guild_id, user_id))',
-  );
+  migrateVoiceStates(sql);
 }
 
 export function prune(sql: SqlStorage, now = Date.now()) {

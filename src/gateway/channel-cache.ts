@@ -39,6 +39,8 @@ export class ChannelCache {
 
   apply(packet: GatewayDispatchPayload) {
     switch (packet.t) {
+      case GatewayDispatchEvents.Ready:
+        return this.clear();
       case GatewayDispatchEvents.MessageCreate:
         return this.change(packet.d.channel_id, { type: 'upsert', message: packet.d });
       case GatewayDispatchEvents.MessageUpdate:

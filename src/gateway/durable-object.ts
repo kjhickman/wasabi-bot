@@ -3,18 +3,18 @@ import {
   GatewayDispatchEvents,
   Routes,
   type APIUser,
-  type GatewayDispatchPayload,
   type GatewayVoiceStateUpdateData,
   type RESTGetAPIGatewayBotResult,
   type RESTGetCurrentApplicationResult,
 } from 'discord-api-types/v10';
+import { replyToMessage } from '../chat/index.ts';
 import { commands, messageCommands } from '../commands/index.ts';
 import { createRunner } from '../commands/runner.ts';
 import { discordFetch } from '../discord.ts';
 import { commandEnv, type CommandEnv, type Env } from '../env.ts';
 import { log } from '../log.ts';
 import { createOpenAI, type OpenAIClient } from '../openai.ts';
-import { migrate, prune } from '../storage.ts';
+import { claim, migrate, prune } from '../storage.ts';
 import { createUsage } from '../usage.ts';
 import {
   FATAL_CLOSE_CODES,
@@ -23,9 +23,10 @@ import {
   type Session,
 } from './connection.ts';
 import { ChannelCache } from './channel-cache.ts';
-import { asksBot, handleEvent, type EventContext } from './events.ts';
+import { asksBot, type BotRequest } from './events.ts';
+import { handleInteraction } from './interactions.ts';
 import { gateway } from './stub.ts';
-import { countListeners } from './voice-states.ts';
+import { applyVoiceEvent, countListeners } from './voice-states.ts';
 
 const WATCHDOG_MS = 30_000;
 const MAX_BACKOFF_MS = 5 * 60 * 1_000;
@@ -115,8 +116,17 @@ export class DiscordGateway extends DurableObject<Env> {
     return countListeners(this.ctx.storage.sql, guildId, channelId, botId);
   }
 
-  async dispatch(packet: GatewayDispatchPayload, bot: APIUser) {
-    await handleEvent(packet, this.eventContext(bot));
+  async dispatch(packet: BotRequest, bot: APIUser) {
+    const { sql } = this.ctx.storage;
+    if (!claim(sql, packet.d.id)) return;
+    const usage = createUsage(sql, this.openai);
+    const runner = createRunner(this.commandsEnv, usage);
+    if (packet.t === GatewayDispatchEvents.InteractionCreate) {
+      await handleInteraction(packet.d, { runner });
+      return;
+    }
+    const token = this.env.DISCORD_BOT_TOKEN ?? '';
+    await replyToMessage(packet.d, { bot, token, usage, runner, channelCache: this.channelCache });
   }
 
   async ensureConnected() {
@@ -225,20 +235,6 @@ export class DiscordGateway extends DurableObject<Env> {
     }
   }
 
-  private eventContext(bot: APIUser): EventContext {
-    const { sql } = this.ctx.storage;
-    const usage = createUsage(sql, this.openai);
-    return {
-      bot,
-      token: this.env.DISCORD_BOT_TOKEN ?? '',
-      env: this.commandsEnv,
-      sql,
-      usage,
-      runner: createRunner(this.commandsEnv, usage),
-      channelCache: this.channelCache,
-    };
-  }
-
   private async armAlarm() {
     const current = await this.ctx.storage.getAlarm();
     const { retryAt } = this.lifecycle;
@@ -320,13 +316,17 @@ export class DiscordGateway extends DurableObject<Env> {
           });
           this.update({ failures: 0, retryAt: 0, error: null });
         }
-        if (session) {
-          this.ctx.waitUntil(
-            asksBot(packet, session.user)
-              ? gateway(this.env).dispatch(packet, session.user)
-              : handleEvent(packet, this.eventContext(session.user)),
-          );
-        }
+        if (!session) return;
+        const { user } = session;
+        this.channelCache.apply(packet);
+        this.ctx.waitUntil(
+          applyVoiceEvent(packet, {
+            sql: this.ctx.storage.sql,
+            botId: user.id,
+            radio: this.env.RADIO,
+          }),
+        );
+        if (asksBot(packet, user)) this.ctx.waitUntil(gateway(this.env).dispatch(packet, user));
       },
       onClose: (code, resumable, reason) => {
         if (!this.lifecycle.started) return;

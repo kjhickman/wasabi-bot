@@ -1,26 +1,48 @@
-import type { GatewayVoiceState } from 'discord-api-types/v10';
+import {
+  GatewayDispatchEvents,
+  type GatewayDispatchPayload,
+  type GatewayVoiceState,
+} from 'discord-api-types/v10';
+import type { Radio } from '../radio/durable-object.ts';
 
 type VoiceState = Pick<GatewayVoiceState, 'user_id' | 'channel_id'>;
 
-export function clearVoiceStates(sql: SqlStorage) {
-  sql.exec('DELETE FROM voice_states');
+export interface VoiceStates {
+  sql: SqlStorage;
+  botId: string;
+  radio: DurableObjectNamespace<Radio>;
 }
 
-export function replaceVoiceStates(sql: SqlStorage, guildId: string, states: VoiceState[]) {
-  sql.exec('DELETE FROM voice_states WHERE guild_id = ?', guildId);
-  for (const state of states) saveVoiceState(sql, guildId, state);
+export function migrateVoiceStates(sql: SqlStorage) {
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS voice_states (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, channel_id TEXT NOT NULL, PRIMARY KEY (guild_id, user_id))',
+  );
 }
 
-export function saveVoiceState(sql: SqlStorage, guildId: string, state: VoiceState) {
-  if (state.channel_id) {
-    sql.exec(
-      'INSERT OR REPLACE INTO voice_states (guild_id, user_id, channel_id) VALUES (?, ?, ?)',
-      guildId,
-      state.user_id,
-      state.channel_id,
-    );
-  } else {
-    sql.exec('DELETE FROM voice_states WHERE guild_id = ? AND user_id = ?', guildId, state.user_id);
+export async function applyVoiceEvent(
+  packet: GatewayDispatchPayload,
+  { sql, botId, radio }: VoiceStates,
+) {
+  switch (packet.t) {
+    case GatewayDispatchEvents.Ready:
+      return clearVoiceStates(sql);
+    case GatewayDispatchEvents.GuildCreate:
+      return replaceVoiceStates(
+        sql,
+        packet.d.id,
+        'voice_states' in packet.d ? packet.d.voice_states : [],
+      );
+    case GatewayDispatchEvents.GuildDelete:
+      return replaceVoiceStates(sql, packet.d.id, []);
+    case GatewayDispatchEvents.VoiceStateUpdate: {
+      const guildId = packet.d.guild_id;
+      if (!guildId) return;
+      saveVoiceState(sql, guildId, packet.d);
+      if (packet.d.user_id === botId) await radio.getByName(guildId).voiceEvent(packet);
+      return;
+    }
+    case GatewayDispatchEvents.VoiceServerUpdate:
+      await radio.getByName(packet.d.guild_id).voiceEvent(packet);
   }
 }
 
@@ -43,4 +65,26 @@ export function countListeners(sql: SqlStorage, guildId: string, channelId: stri
       botId,
     )
     .one().count;
+}
+
+function clearVoiceStates(sql: SqlStorage) {
+  sql.exec('DELETE FROM voice_states');
+}
+
+function replaceVoiceStates(sql: SqlStorage, guildId: string, states: VoiceState[]) {
+  sql.exec('DELETE FROM voice_states WHERE guild_id = ?', guildId);
+  for (const state of states) saveVoiceState(sql, guildId, state);
+}
+
+function saveVoiceState(sql: SqlStorage, guildId: string, state: VoiceState) {
+  if (state.channel_id) {
+    sql.exec(
+      'INSERT OR REPLACE INTO voice_states (guild_id, user_id, channel_id) VALUES (?, ?, ?)',
+      guildId,
+      state.user_id,
+      state.channel_id,
+    );
+  } else {
+    sql.exec('DELETE FROM voice_states WHERE guild_id = ? AND user_id = ?', guildId, state.user_id);
+  }
 }

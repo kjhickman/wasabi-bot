@@ -62,7 +62,7 @@ function imagine(prompt: string) {
 }
 
 function handle(command: APIInteraction, using = usage, registry?: CommandSet) {
-  return handleInteraction(command, { sql, runner: createRunner(env, using, registry) });
+  return handleInteraction(command, { runner: createRunner(env, using, registry) });
 }
 
 function callbackCalls() {

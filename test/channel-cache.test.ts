@@ -1,9 +1,13 @@
-import type { APIUser, GatewayDispatchPayload } from 'discord-api-types/v10';
+import {
+  GatewayDispatchEvents,
+  type APIUser,
+  type GatewayDispatchPayload,
+} from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { addressesBot, replyToMessage, type ChatOptions } from '../src/chat/index.ts';
 import { createRunner } from '../src/commands/runner.ts';
 import type { CommandEnv } from '../src/env.ts';
 import { ChannelCache } from '../src/gateway/channel-cache.ts';
-import { handleEvent, type EventContext } from '../src/gateway/events.ts';
 import { createUsage, type Usage } from '../src/usage.ts';
 import { postedReply } from './fixtures/messages.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
@@ -21,7 +25,7 @@ const now = Date.UTC(2026, 10, 2, 12);
 const fetchMock = vi.fn<typeof fetch>();
 let sql: SqlStorage;
 let channelCache: ChannelCache;
-let context: EventContext;
+let chat: ChatOptions;
 let usage: Usage;
 let openai: ReturnType<typeof fakeOpenAI>;
 let historyFor: (path: string) => Promise<Response>;
@@ -59,9 +63,12 @@ function historyReads(channelId: string) {
   return calls(`/channels/${channelId}/messages?`).length;
 }
 
-function deliver(t: string, d: object) {
+async function deliver(t: string, d: object) {
   const packet = { op: 0, s: 1, t, d } as unknown as GatewayDispatchPayload;
-  return handleEvent(packet, context);
+  channelCache.apply(packet);
+  if (packet.t === GatewayDispatchEvents.MessageCreate && addressesBot(packet.d, bot)) {
+    await replyToMessage(packet.d, chat);
+  }
 }
 
 function historyMessages(...messages: object[]) {
@@ -86,15 +93,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   openai = fakeOpenAI({ respond: () => textResponse('Halo!') });
   usage = createUsage(sql, openai, () => now);
-  context = {
-    bot,
-    token,
-    env,
-    sql,
-    usage,
-    runner: createRunner(env, usage),
-    channelCache,
-  };
+  chat = { bot, token, usage, runner: createRunner(env, usage), channelCache };
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 

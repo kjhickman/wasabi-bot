@@ -22,7 +22,6 @@ import {
   snowflakeTime,
 } from '../discord.ts';
 import { log } from '../log.ts';
-import { claim } from '../storage.ts';
 
 const RESPONSE_WINDOW_MS = 3_000;
 const CALLBACK_BUDGET_MS = 750;
@@ -31,7 +30,6 @@ const DEFERRED_BUDGET_MS = 120_000;
 const NO_MENTIONS = { parse: [] };
 
 export interface InteractionOptions {
-  sql: SqlStorage;
   runner: Runner;
 }
 
@@ -53,7 +51,7 @@ export async function handleInteraction(interaction: APIInteraction, options: In
 async function answer(
   interaction: APIApplicationCommandInteraction | APIApplicationCommandAutocompleteInteraction,
   name: string,
-  { sql, runner }: InteractionOptions,
+  { runner }: InteractionOptions,
   span: Span,
 ) {
   const user = interaction.member?.user ?? interaction.user;
@@ -75,10 +73,6 @@ async function answer(
   if (deadline <= Date.now()) {
     span.setAttribute('outcome', 'expired');
     log.warn('Interaction arrived too late to answer', { ...context, ageMs });
-    return;
-  }
-  if (!claim(sql, interaction.id)) {
-    span.setAttribute('outcome', 'duplicate');
     return;
   }
 

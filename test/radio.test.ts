@@ -6,6 +6,7 @@ import {
   MessageFlags,
   type APIChatInputApplicationCommandInteractionData,
   type APIInteraction,
+  type GatewayDispatchPayload,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CommandError } from '../src/commands/command.ts';
@@ -13,7 +14,7 @@ import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
 import { commandEnv, type CommandEnv, type Env } from '../src/env.ts';
 import { handleInteraction } from '../src/gateway/interactions.ts';
-import { saveVoiceState } from '../src/gateway/voice-states.ts';
+import { applyVoiceEvent } from '../src/gateway/voice-states.ts';
 import { findStation, searchStations, stationChoices } from '../src/radio/stations.ts';
 import { createUsage } from '../src/usage.ts';
 import { snowflake } from './fixtures/builders.ts';
@@ -97,10 +98,17 @@ function interaction(type: InteractionType, data: object) {
 }
 
 function handle(command: APIInteraction) {
-  return handleInteraction(command, {
-    sql,
-    runner: createRunner(env, createUsage(sql, undefined)),
-  });
+  return handleInteraction(command, { runner: createRunner(env, createUsage(sql, undefined)) });
+}
+
+function joinVoice(guildId: string, userId: string, channelId: string) {
+  const packet = {
+    op: 0,
+    s: 1,
+    t: 'VOICE_STATE_UPDATE',
+    d: { guild_id: guildId, user_id: userId, channel_id: channelId },
+  } as GatewayDispatchPayload;
+  return applyVoiceEvent(packet, { sql, botId: '100', radio: fakeEnv.RADIO });
 }
 
 function callbacks() {
@@ -480,7 +488,7 @@ describe('/radio', () => {
   });
 
   it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
-    saveVoiceState(sql, '300', { user_id: '200', channel_id: '401' });
+    await joinVoice('300', '200', '401');
 
     const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
@@ -493,8 +501,8 @@ describe('/radio', () => {
   });
 
   it('asks Discord when the Gateway has no voice state for the caller in this server', async () => {
-    saveVoiceState(sql, '300', { user_id: '201', channel_id: '401' });
-    saveVoiceState(sql, '301', { user_id: '200', channel_id: '402' });
+    await joinVoice('300', '201', '401');
+    await joinVoice('301', '200', '402');
 
     await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
@@ -615,7 +623,7 @@ describe('/radio in Discord', () => {
   });
 
   it('plays the channel the Gateway already has the caller in, without asking Discord', async () => {
-    saveVoiceState(sql, '300', { user_id: '200', channel_id: '401' });
+    await joinVoice('300', '200', '401');
 
     await run('jazz');
 
