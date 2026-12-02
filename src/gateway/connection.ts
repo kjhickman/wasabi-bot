@@ -13,7 +13,7 @@ import {
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 const END_SESSION_CLOSE_CODE = 1000;
-export const RESUMABLE_CLOSE_CODE = 3000;
+const RESUMABLE_CLOSE_CODE = 3000;
 const INTENTS =
   GatewayIntentBits.Guilds |
   GatewayIntentBits.GuildMembers |
@@ -24,7 +24,7 @@ const INTENTS =
   GatewayIntentBits.DirectMessageReactions |
   GatewayIntentBits.MessageContent;
 
-export const FATAL_CLOSE_CODES = new Set<number>([
+const FATAL_CLOSE_CODES = new Set<number>([
   GatewayCloseCodes.AuthenticationFailed,
   GatewayCloseCodes.InvalidShard,
   GatewayCloseCodes.ShardingRequired,
@@ -47,13 +47,16 @@ export interface Session {
   user: APIUser;
 }
 
+export type CloseMeaning = 'fatal' | 'resumable' | 'not-resumable';
+export type SessionFate = 'keep-session' | 'end-session';
+
 interface Options {
   token: string;
   url: string;
   session: Session | null;
   onIdentify(): void;
   onDispatch(packet: GatewayDispatchPayload): void;
-  onClose(code: number, resumable: boolean, reason: string): void;
+  onClose(meaning: CloseMeaning, code: number, reason: string): void;
   onReconnect(): void;
 }
 
@@ -79,14 +82,10 @@ export class GatewayConnection {
       this.receive(JSON.parse(event.data as string)),
     );
     this.socket.addEventListener('close', (event) =>
-      this.fail(
-        event.code,
-        !NON_RESUMABLE_CLOSE_CODES.has(event.code),
-        event.reason || 'socket closed',
-      ),
+      this.fail(closeMeaning(event.code), event.code, event.reason || 'socket closed'),
     );
     this.handshakeTimer = setTimeout(
-      () => this.fail(GatewayCloseCodes.UnknownError, true, 'handshake timed out'),
+      () => this.fail('resumable', GatewayCloseCodes.UnknownError, 'handshake timed out'),
       HANDSHAKE_TIMEOUT_MS,
     );
   }
@@ -99,8 +98,9 @@ export class GatewayConnection {
     return this.ready && this.alive;
   }
 
-  close(code = END_SESSION_CLOSE_CODE) {
+  close(fate: SessionFate) {
     if (this.stopped) return;
+    const code = fate === 'keep-session' ? RESUMABLE_CLOSE_CODE : END_SESSION_CLOSE_CODE;
     this.stopped = true;
     clearTimeout(this.handshakeTimer);
     clearTimeout(this.heartbeatTimer);
@@ -117,10 +117,10 @@ export class GatewayConnection {
     this.send({ op: GatewayOpcodes.VoiceStateUpdate, d: data });
   }
 
-  private fail(code: number, resumable: boolean, reason: string) {
+  private fail(meaning: CloseMeaning, code: number, reason: string) {
     if (this.stopped) return;
-    this.close(resumable ? RESUMABLE_CLOSE_CODE : END_SESSION_CLOSE_CODE);
-    this.options.onClose(code, resumable, reason);
+    this.close(meaning === 'resumable' ? 'keep-session' : 'end-session');
+    this.options.onClose(meaning, code, reason);
   }
 
   private receive(packet: GatewayReceivePayload) {
@@ -140,10 +140,14 @@ export class GatewayConnection {
         this.lastAck = Date.now();
         return;
       case GatewayOpcodes.Reconnect:
-        this.close(RESUMABLE_CLOSE_CODE);
+        this.close('keep-session');
         return this.options.onReconnect();
       case GatewayOpcodes.InvalidSession:
-        return this.fail(GatewayCloseCodes.UnknownError, packet.d, 'invalid session');
+        return this.fail(
+          packet.d ? 'resumable' : 'not-resumable',
+          GatewayCloseCodes.UnknownError,
+          'invalid session',
+        );
       case GatewayOpcodes.Dispatch:
         return this.dispatch(packet);
     }
@@ -190,7 +194,7 @@ export class GatewayConnection {
   private scheduleHeartbeat(interval: number, delay: number) {
     this.heartbeatTimer = setTimeout(() => {
       if (!this.acked) {
-        return this.fail(GatewayCloseCodes.UnknownError, true, 'heartbeat not acknowledged');
+        return this.fail('resumable', GatewayCloseCodes.UnknownError, 'heartbeat not acknowledged');
       }
       this.acked = false;
       this.sendHeartbeat();
@@ -205,4 +209,9 @@ export class GatewayConnection {
   private send(payload: GatewaySendPayload) {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(payload));
   }
+}
+
+function closeMeaning(code: number): CloseMeaning {
+  if (FATAL_CLOSE_CODES.has(code)) return 'fatal';
+  return NON_RESUMABLE_CLOSE_CODES.has(code) ? 'not-resumable' : 'resumable';
 }

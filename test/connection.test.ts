@@ -1,42 +1,7 @@
 import type { APIUser } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { GatewayConnection, type Session } from '../src/gateway/connection.ts';
-
-class FakeSocket extends EventTarget {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSING = 2;
-  static CLOSED = 3;
-  static latest: FakeSocket;
-  readyState = FakeSocket.OPEN;
-  sent: unknown[] = [];
-  closedWith: number | undefined;
-  readonly url: string;
-
-  constructor(url: string) {
-    super();
-    this.url = url;
-    FakeSocket.latest = this;
-  }
-
-  send(data: string) {
-    this.sent.push(JSON.parse(data));
-  }
-
-  close(code: number) {
-    this.closedWith = code;
-    this.readyState = FakeSocket.CLOSING;
-  }
-
-  receive(packet: object) {
-    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(packet) }));
-  }
-
-  closeFromServer(code: number) {
-    this.readyState = FakeSocket.CLOSED;
-    this.dispatchEvent(new CloseEvent('close', { code }));
-  }
-}
+import { FakeSocket } from './fixtures/websocket.ts';
 
 const HELLO = { op: 10, d: { heartbeat_interval: 45_000 } };
 const BOT = { id: '100', username: 'wasabibot' } as APIUser;
@@ -67,6 +32,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
   vi.stubGlobal('WebSocket', FakeSocket);
+  FakeSocket.opened = [];
 });
 
 afterEach(() => {
@@ -140,7 +106,11 @@ describe('GatewayConnection', () => {
 
     vi.advanceTimersByTime(45_000);
 
-    expect(onClose).toHaveBeenCalledExactlyOnceWith(4000, true, 'heartbeat not acknowledged');
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(
+      'resumable',
+      4000,
+      'heartbeat not acknowledged',
+    );
     expect(socket.closedWith).toBe(3000);
     expect(connection.alive).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
@@ -162,29 +132,31 @@ describe('GatewayConnection', () => {
   });
 
   it.each([
-    [{ op: 9, d: true }, true, 3000, 'invalid session'],
-    [{ op: 9, d: false }, false, 1000, 'invalid session'],
-  ] as const)('hands %j back to the caller', (packet, resumable, closedWith, reason) => {
+    [{ op: 9, d: true }, 'resumable', 3000, 'invalid session'],
+    [{ op: 9, d: false }, 'not-resumable', 1000, 'invalid session'],
+  ] as const)('hands %j back to the caller', (packet, meaning, closedWith, reason) => {
     const { socket, onClose, onReconnect } = connect();
 
     socket.receive(packet);
 
-    expect(onClose).toHaveBeenCalledExactlyOnceWith(4000, resumable, reason);
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(meaning, 4000, reason);
     expect(onReconnect).not.toHaveBeenCalled();
     expect(socket.closedWith).toBe(closedWith);
   });
 
   it.each([
-    [1006, true],
-    [4000, true],
-    [1000, false],
-    [4007, false],
-  ])('reports a server close with code %s as resumable=%s', (code, resumable) => {
+    [1006, 'resumable'],
+    [4000, 'resumable'],
+    [1000, 'not-resumable'],
+    [4007, 'not-resumable'],
+    [4004, 'fatal'],
+    [4014, 'fatal'],
+  ])('reports a server close with code %s as %s', (code, meaning) => {
     const { socket, onClose } = connect();
 
     socket.closeFromServer(code);
 
-    expect(onClose).toHaveBeenCalledExactlyOnceWith(code, resumable, 'socket closed');
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(meaning, code, 'socket closed');
   });
 
   it('gives up on a handshake that never completes', () => {
@@ -192,14 +164,14 @@ describe('GatewayConnection', () => {
 
     vi.advanceTimersByTime(10_000);
 
-    expect(onClose).toHaveBeenCalledExactlyOnceWith(4000, true, 'handshake timed out');
+    expect(onClose).toHaveBeenCalledExactlyOnceWith('resumable', 4000, 'handshake timed out');
   });
 
   it('goes quiet after close()', () => {
     const { connection, socket, onClose, onDispatch } = connect();
     socket.receive(HELLO);
 
-    connection.close();
+    connection.close('end-session');
     socket.receive({ op: 0, t: 'MESSAGE_CREATE', s: 2, d: {} });
     socket.closeFromServer(1006);
     vi.advanceTimersByTime(120_000);
@@ -210,11 +182,20 @@ describe('GatewayConnection', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('closes with a resumable code when the Session should survive', () => {
+    const { connection, socket } = connect(SESSION);
+    socket.receive(HELLO);
+
+    connection.close('keep-session');
+
+    expect(socket.closedWith).toBe(3000);
+  });
+
   it('closes a socket that finishes opening after close()', () => {
     const { connection, socket } = connect();
     socket.readyState = FakeSocket.CONNECTING;
 
-    connection.close();
+    connection.close('end-session');
     expect(socket.closedWith).toBeUndefined();
     socket.readyState = FakeSocket.OPEN;
     socket.dispatchEvent(new Event('open'));

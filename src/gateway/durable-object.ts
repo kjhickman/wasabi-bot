@@ -1,10 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  GatewayDispatchEvents,
   Routes,
   type APIUser,
   type GatewayVoiceStateUpdateData,
-  type RESTGetAPIGatewayBotResult,
   type RESTGetCurrentApplicationResult,
 } from 'discord-api-types/v10';
 import { commands, messageCommands } from '../commands/index.ts';
@@ -13,189 +11,93 @@ import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { createOpenAI } from '../openai.ts';
 import { migrate, prune } from '../storage.ts';
-import {
-  FATAL_CLOSE_CODES,
-  GatewayConnection,
-  RESUMABLE_CLOSE_CODE,
-  type Session,
-} from './connection.ts';
 import { createEvents, type AsksBotEvent, type Events } from './events.ts';
+import { createLifecycle, type Lifecycle, type LifecycleStatus } from './lifecycle.ts';
 import { gateway } from './stub.ts';
 
-const WATCHDOG_MS = 30_000;
-const MAX_BACKOFF_MS = 5 * 60 * 1_000;
-const DISCOVERY_TIMEOUT_MS = 5_000;
 const COMMAND_SYNC_TIMEOUT_MS = 10_000;
-const MIN_RATE_LIMIT_WAIT_MS = 60_000;
-const SESSION_START_RESERVE = 5;
-const FAILURES_BEFORE_NEW_SESSION = 3;
 const COMMANDS = JSON.stringify(
   [...commands, ...messageCommands].map((command) => command.definition),
 );
 
-interface Lifecycle {
-  started: boolean;
-  stopAt: number | null;
-  session: Session | null;
-  retryAt: number;
-  failures: number;
-  identifyAfter: number;
-  error: string | null;
-}
-
 export class DiscordGateway extends DurableObject<Env> {
-  protected readonly identifyCooldownMs: number = 6_000;
-  protected readonly retryBaseMs: number = 1_000;
-  protected readonly stagingTimeLimitMs: number = 2 * 60 * 60 * 1_000;
-  private lifecycle: Lifecycle;
-  protected connection: GatewayConnection | undefined;
-  private connecting: Promise<void> | undefined;
-  private generation = 0;
-  private lastEvent: string | null = null;
   private commandsError: string | null = null;
   private readonly events: Events;
+  private readonly lifecycle: Lifecycle;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.events = createEvents({
+    const events = createEvents({
       sql: ctx.storage.sql,
       env,
       openai: createOpenAI(env),
       redispatch: (packet, bot) => gateway(env).dispatch(packet, bot),
     });
-    this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
-      started: env.GATEWAY_MODE === 'prod',
-      stopAt: null,
-      session: null,
-      retryAt: 0,
-      failures: 0,
-      identifyAfter: 0,
-      error: null,
-    };
+    this.events = events;
+    this.lifecycle = createLifecycle({
+      storage: ctx.storage,
+      env,
+      waitUntil: (promise) => ctx.waitUntil(promise),
+      received: (packet, bot) => ctx.waitUntil(events.receive(packet, bot)),
+      dropped: () => events.disconnected(),
+    });
     migrate(ctx.storage.sql);
   }
 
   status() {
-    const { retryAt, stopAt, error } = this.lifecycle;
-    return {
-      mode: this.env.GATEWAY_MODE,
-      version: this.env.VERSION ?? null,
-      started: this.lifecycle.started,
-      connected: this.connection?.connected ?? false,
-      retryAt: retryAt > Date.now() ? new Date(retryAt).toISOString() : null,
-      stopAt: stopAt === null ? null : new Date(stopAt).toISOString(),
-      lastHeartbeatAck: this.connection?.lastAck ?? null,
-      lastEvent: this.lastEvent,
-      error,
-      commandsError: this.commandsError,
-    };
+    return this.withCommands(this.lifecycle.status());
   }
 
   async start() {
-    this.update({ started: true, stopAt: this.timeLimit(), retryAt: 0, failures: 0, error: null });
-    return this.ensureConnected();
+    return this.afterTick(await this.lifecycle.start());
   }
 
   async stop() {
-    await this.stopWith(null);
-    return this.status();
+    return this.withCommands(await this.lifecycle.stop());
+  }
+
+  async ensureConnected() {
+    return this.afterTick(await this.lifecycle.tick());
   }
 
   updateVoiceState(data: GatewayVoiceStateUpdateData) {
-    if (!this.connection?.connected) return false;
-    this.connection.updateVoiceState(data);
-    return true;
+    return this.lifecycle.updateVoiceState(data);
   }
 
   listeners(guildId: string, channelId: string) {
-    return this.events.listeners(guildId, channelId, this.lifecycle.session?.user.id);
+    return this.events.listeners(guildId, channelId, this.lifecycle.botId());
   }
 
   dispatch(packet: AsksBotEvent, bot: APIUser) {
     return this.events.answer(packet, bot);
   }
 
-  async ensureConnected() {
-    if (!this.lifecycle.started) return this.status();
-    if (this.lifecycle.stopAt !== null && Date.now() >= this.lifecycle.stopAt) {
-      log.info('Gateway reached its time limit');
-      await this.stopWith(null);
-      return this.status();
-    }
-    const token = this.env.DISCORD_BOT_TOKEN;
-    if (!token || !this.env.GATEWAY_CONTROL_TOKEN) {
-      await this.stopWith(
-        'Set DISCORD_BOT_TOKEN and GATEWAY_CONTROL_TOKEN before starting the Gateway.',
-      );
-      return this.status();
-    }
-    this.save();
-    await this.armAlarm();
-    if (!this.lifecycle.started) return this.status();
-    this.ctx.waitUntil(this.syncCommands(token));
-    if (this.connection && !this.connection.alive) {
-      log.warn('Gateway connection died without closing');
-      this.retry();
-    }
-    if (this.connecting || this.connection || this.lifecycle.retryAt > Date.now()) {
-      return this.status();
-    }
-    const attempt = this.attemptConnection(token).finally(() => {
-      if (this.connecting === attempt) this.connecting = undefined;
-    });
-    this.connecting = attempt;
-    this.ctx.waitUntil(attempt);
-    return this.status();
-  }
-
   override async alarm() {
     try {
       prune(this.ctx.storage.sql);
+    } catch (error) {
+      log.error('Gateway pruning failed', { error });
+    }
+    try {
       await this.ensureConnected();
     } catch (error) {
       log.error('Gateway alarm failed', { error });
-      if (this.lifecycle.started) await this.armAlarm();
     }
   }
 
-  private timeLimit() {
-    return this.env.GATEWAY_MODE === 'staging' ? Date.now() + this.stagingTimeLimitMs : null;
+  private afterTick(status: LifecycleStatus) {
+    const token = this.env.DISCORD_BOT_TOKEN;
+    if (status.started && token) this.ctx.waitUntil(this.syncCommands(token));
+    return this.withCommands(status);
   }
 
-  private save() {
-    this.ctx.storage.kv.put('lifecycle', this.lifecycle);
-  }
-
-  private update(changes: Partial<Lifecycle>) {
-    Object.assign(this.lifecycle, changes);
-    this.save();
-  }
-
-  private async stopWith(error: string | null) {
-    if (error) log.error('Gateway stopped itself', { reason: error });
-    else log.info('Gateway stopped');
-    this.update({ started: false, stopAt: null, session: null, retryAt: 0, error });
-    this.disconnect();
-    await this.ctx.storage.deleteAlarm();
-  }
-
-  private disconnect(closeCode?: number) {
-    this.generation++;
-    this.connecting = undefined;
-    this.connection?.close(closeCode);
-    this.connection = undefined;
-    this.events.disconnected();
-  }
-
-  private retry() {
-    this.disconnect(RESUMABLE_CLOSE_CODE);
-    const failures = ++this.lifecycle.failures;
-    if (failures >= FAILURES_BEFORE_NEW_SESSION) this.lifecycle.session = null;
-    const backoff = Math.min(MAX_BACKOFF_MS, this.retryBaseMs * 2 ** failures);
-    this.lifecycle.retryAt = Math.max(this.lifecycle.retryAt, Date.now() + backoff);
-    this.lifecycle.error ??= 'Gateway disconnected; reconnect scheduled.';
-    this.save();
-    this.ctx.waitUntil(this.armAlarm());
+  private withCommands(status: LifecycleStatus) {
+    return {
+      mode: this.env.GATEWAY_MODE,
+      version: this.env.VERSION ?? null,
+      ...status,
+      commandsError: this.commandsError,
+    };
   }
 
   private async syncCommands(token: string) {
@@ -219,112 +121,5 @@ export class DiscordGateway extends DurableObject<Env> {
       this.commandsError = `Command sync failed: ${error instanceof Error ? error.message : String(error)}`;
       log.error('Command sync failed', { error });
     }
-  }
-
-  private async armAlarm() {
-    const current = await this.ctx.storage.getAlarm();
-    const { retryAt } = this.lifecycle;
-    let next = Date.now() + WATCHDOG_MS;
-    if (retryAt > Date.now()) next = Math.min(next, retryAt);
-    if (current === null || current > next) await this.ctx.storage.setAlarm(next);
-  }
-
-  private async attemptConnection(token: string) {
-    const generation = this.generation;
-    const stale = () => generation !== this.generation || !this.lifecycle.started;
-    try {
-      const response = await discordFetch(Routes.gatewayBot(), {
-        token,
-        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-      });
-      if (stale()) return;
-      if (response.status === 401 || response.status === 403) {
-        return await this.stopWith(
-          `Discord rejected Gateway discovery (${response.status}); check DISCORD_BOT_TOKEN.`,
-        );
-      }
-      if (response.status === 429) {
-        const retryAfter = Number(response.headers.get('Retry-After'));
-        this.lifecycle.retryAt =
-          Date.now() +
-          Math.max(MIN_RATE_LIMIT_WAIT_MS, Number.isFinite(retryAfter) ? retryAfter * 1_000 : 0);
-      }
-      if (!response.ok) {
-        log.warn('Gateway discovery failed', { status: response.status });
-        return this.retry();
-      }
-
-      const gateway = await response.json<RESTGetAPIGatewayBotResult>();
-      if (stale()) return;
-      if (gateway.shards > 1) {
-        return await this.stopWith(
-          'Discord recommends multiple shards; this deployment supports one shard.',
-        );
-      }
-      const { session, identifyAfter } = this.lifecycle;
-      if (!session && gateway.session_start_limit.remaining <= SESSION_START_RESERVE) {
-        this.lifecycle.retryAt = Date.now() + gateway.session_start_limit.reset_after;
-        this.lifecycle.error = 'Waiting for the Discord session-start allowance to reset.';
-        log.warn('Gateway is out of session starts', { ...gateway.session_start_limit });
-        return this.retry();
-      }
-      if (!session && identifyAfter > Date.now()) {
-        this.lifecycle.retryAt = identifyAfter;
-        return this.retry();
-      }
-      this.connection = this.open(token, session?.resumeGatewayUrl ?? gateway.url, session);
-    } catch (error) {
-      if (stale()) return;
-      log.warn('Gateway connection attempt failed', { error });
-      this.retry();
-    }
-  }
-
-  private open(token: string, url: string, session: Session | null) {
-    const connection: GatewayConnection = new GatewayConnection({
-      token,
-      url,
-      session,
-      onIdentify: () => {
-        this.update({ identifyAfter: Date.now() + this.identifyCooldownMs });
-      },
-      onDispatch: (packet) => {
-        if (!this.lifecycle.started) return;
-        const { session } = connection;
-        this.lastEvent = packet.t;
-        this.lifecycle.session = session;
-        if (
-          packet.t === GatewayDispatchEvents.Ready ||
-          packet.t === GatewayDispatchEvents.Resumed
-        ) {
-          log.info(packet.t === GatewayDispatchEvents.Ready ? 'Gateway ready' : 'Gateway resumed', {
-            afterFailures: this.lifecycle.failures,
-          });
-          this.update({ failures: 0, retryAt: 0, error: null });
-        }
-        if (!session) return;
-        this.ctx.waitUntil(this.events.receive(packet, session.user));
-      },
-      onClose: (code, resumable, reason) => {
-        if (!this.lifecycle.started) return;
-        if (FATAL_CLOSE_CODES.has(code)) {
-          void this.stopWith(
-            `Discord closed the Gateway (${code}); check the bot token, intents, and shard configuration, then start it again.`,
-          );
-          return;
-        }
-        if (!resumable) this.lifecycle.session = null;
-        this.retry();
-        const { failures, retryAt } = this.lifecycle;
-        log.warn('Gateway disconnected', { code, reason, resumable, failures, retryAt });
-      },
-      onReconnect: () => {
-        if (!this.lifecycle.started) return;
-        log.info("Gateway reconnecting at Discord's request");
-        this.disconnect(RESUMABLE_CLOSE_CODE);
-        this.ctx.waitUntil(this.ensureConnected());
-      },
-    });
-    return connection;
   }
 }

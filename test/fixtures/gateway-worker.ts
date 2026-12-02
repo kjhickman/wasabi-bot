@@ -6,16 +6,8 @@ import { gateway as gatewayStub } from '../../src/gateway/stub.ts';
 export class FakeRadio extends DurableObject {}
 
 export class TestGateway extends DiscordGateway {
-  protected override readonly identifyCooldownMs = 1_000;
-  protected override readonly retryBaseMs = 100;
-  protected override readonly stagingTimeLimitMs = 1_500;
-
   crash(): void {
     this.ctx.abort('Test Gateway restart');
-  }
-
-  zombie(): void {
-    this.connection!.close(3010);
   }
 
   alarmTime() {
@@ -48,10 +40,6 @@ export default {
     }
     if (path === '/_test/fail-alarm') {
       await gateway.failAlarm();
-      return new Response(null, { status: 204 });
-    }
-    if (path === '/_test/zombie') {
-      await gateway.zombie();
       return new Response(null, { status: 204 });
     }
     if (path === '/_test/crash') {
