@@ -222,6 +222,13 @@ describe('Radio', () => {
     expect(container.start).toHaveBeenCalledOnce();
   });
 
+  it('leaves a container started early to the inactivity timeout', async () => {
+    await radio.startEarly('300');
+
+    expect(container.setInactivityTimeout).toHaveBeenCalledOnce();
+    expect(alarm).toBeNull();
+  });
+
   it('stays stopped while a container started early is running', async () => {
     await radio.startEarly('300');
 
