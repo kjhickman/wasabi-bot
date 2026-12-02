@@ -124,7 +124,7 @@ describe('Gateway events', () => {
     await restarted.events.receive({ ...conch, s: 4 }, bot);
 
     expect(callbacks()).toEqual([
-      { type: 4, data: { content: 'Yes', allowed_mentions: { parse: [] } } },
+      { type: 4, data: { content: '> Is the sky blue?\nYes', allowed_mentions: { parse: [] } } },
     ]);
     expect([...fixture.openai.calls, ...restarted.openai.calls]).toEqual([
       expect.objectContaining({ operation: 'decide' }),

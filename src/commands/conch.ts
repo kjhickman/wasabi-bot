@@ -1,10 +1,11 @@
 import { ApplicationCommandOptionType, ApplicationCommandType } from 'discord-api-types/v10';
-import { stringOption } from '../discord.ts';
+import { escapeMarkdown, stringOption } from '../discord.ts';
 import { log, preview } from '../log.ts';
 import type { OpenAIClient } from '../openai.ts';
 import { CommandError, type SlashCommand } from './command.ts';
 
 const UNSURE_ANSWERS = ['Yes', 'No', "I don't think so", 'Maybe', 'Try asking again'];
+const QUESTION_LIMIT = 200;
 
 export const conch = {
   definition: {
@@ -35,14 +36,24 @@ export const conch = {
     } catch (error) {
       log.error('Conch command failed', { error, input: preview(question) });
     }
-    if (choice === 'yes') return { content: 'Yes' };
-    if (choice === 'no') return { content: 'No' };
+    if (choice === 'yes') return { content: withQuestion(question, 'Yes') };
+    if (choice === 'no') return { content: withQuestion(question, 'No') };
     if (choice === 'unsure') {
-      return { content: UNSURE_ANSWERS[Math.floor(Math.random() * UNSURE_ANSWERS.length)]! };
+      const answer = UNSURE_ANSWERS[Math.floor(Math.random() * UNSURE_ANSWERS.length)]!;
+      return { content: withQuestion(question, answer) };
     }
     throw new CommandError("The conch couldn't answer. Try again.");
   },
 } satisfies SlashCommand;
+
+function withQuestion(question: string, answer: string) {
+  const characters = Array.from(question);
+  const quoted =
+    characters.length > QUESTION_LIMIT
+      ? `${characters.slice(0, QUESTION_LIMIT).join('')}…`
+      : question;
+  return `> ${escapeMarkdown(quoted)}\n${answer}`;
+}
 
 async function decide(openai: OpenAIClient, question: string, signal: AbortSignal) {
   const decision = await openai.decide(

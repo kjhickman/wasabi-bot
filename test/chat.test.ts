@@ -302,7 +302,7 @@ describe('replyToMessage', () => {
         call_id: 'call_0',
         output: 'Choosing between: WoW, Overwatch\nI choose **Overwatch**!',
       },
-      { type: 'function_call_output', call_id: 'call_1', output: 'Yes' },
+      { type: 'function_call_output', call_id: 'call_1', output: '> Is Overwatch good?\nYes' },
     ]);
     expect(calls('/channels/42/typing')).toHaveLength(1);
     expect(sentReply().content).toBe(

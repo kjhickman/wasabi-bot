@@ -107,6 +107,10 @@ export function stringOption(data: APIChatInputApplicationCommandInteractionData
   return option?.type === ApplicationCommandOptionType.String ? option.value.trim() : '';
 }
 
+export function escapeMarkdown(text: string) {
+  return text.replace(/[\\*_~`|>#[\]]/g, '\\$&');
+}
+
 export function attachmentOption(
   data: APIChatInputApplicationCommandInteractionData,
   name: string,

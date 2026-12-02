@@ -111,7 +111,7 @@ describe('counting Uses for Slash Commands', () => {
     expect(callbacks()).toEqual([
       {
         type: InteractionResponseType.ChannelMessageWithSource,
-        data: { content: 'Yes', allowed_mentions: NO_MENTIONS },
+        data: { content: '> Is the sky blue?\nYes', allowed_mentions: NO_MENTIONS },
       },
     ]);
     expect(openai.calls).toEqual([expect.objectContaining({ operation: 'decide' })]);
@@ -380,7 +380,7 @@ describe('running Slash Commands', () => {
     expect(callbacks()).toEqual([
       {
         type: InteractionResponseType.ChannelMessageWithSource,
-        data: { content: 'Yes', allowed_mentions: NO_MENTIONS },
+        data: { content: '> Is the sky blue?\nYes', allowed_mentions: NO_MENTIONS },
       },
     ]);
     expect(console.error).toHaveBeenCalledExactlyOnceWith(

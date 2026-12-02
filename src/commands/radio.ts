@@ -6,7 +6,7 @@ import {
   type APIApplicationCommandInteractionDataOption,
   type RESTGetAPIGuildVoiceStateUserResult,
 } from 'discord-api-types/v10';
-import { discordFetch } from '../discord.ts';
+import { discordFetch, escapeMarkdown } from '../discord.ts';
 import type { CommandEnv } from '../env.ts';
 import { log } from '../log.ts';
 import { findStation, stationChoices } from '../radio/stations.ts';
@@ -111,8 +111,4 @@ async function voiceChannel(env: CommandEnv, guildId: string, userId: string, si
   const { channel_id: channelId } = await response.json<RESTGetAPIGuildVoiceStateUserResult>();
   if (!channelId) throw new CommandError('Join a voice channel first.');
   return channelId;
-}
-
-function escapeMarkdown(text: string) {
-  return text.replace(/[\\*_~`|]/g, '\\$&');
 }

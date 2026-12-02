@@ -82,7 +82,7 @@ describe('/conch', () => {
   ])('replies directly with %s without randomizing', async (answer, content) => {
     decide = () => choice(answer);
 
-    expect(await ask(options)).toEqual({ content });
+    expect(await ask(options)).toEqual({ content: `> ${question}\n${content}` });
   });
 
   it.each([
@@ -95,7 +95,28 @@ describe('/conch', () => {
     vi.mocked(Math.random).mockReturnValue(random);
     decide = () => choice('unsure');
 
-    expect(await ask(options)).toEqual({ content });
+    expect(await ask(options)).toEqual({ content: `> ${question}\n${content}` });
+  });
+
+  it('escapes formatting in the echoed question', async () => {
+    expect(await ask([questionOption('Is *this* `ok` | [x] #1 > 2 ~ _ \\ end?')])).toEqual({
+      content: '> Is \\*this\\* \\`ok\\` \\| \\[x\\] \\#1 \\> 2 \\~ \\_ \\\\ end?\nYes',
+    });
+  });
+
+  it('echoes a question of exactly 200 characters uncut', async () => {
+    const exact = 'a'.repeat(200);
+
+    expect(await ask([questionOption(exact)])).toEqual({ content: `> ${exact}\nYes` });
+  });
+
+  it('cuts a long question at 200 characters without splitting an emoji, and still asks the model all of it', async () => {
+    const long = '🙂'.repeat(250);
+
+    expect(await ask([questionOption(long)])).toEqual({ content: `> ${'🙂'.repeat(200)}…\nYes` });
+    expect(openai.calls).toEqual([
+      expect.objectContaining({ body: expect.objectContaining({ input: long }) }),
+    ]);
   });
 
   it.each<{ options: APIApplicationCommandInteractionDataOption[] | undefined }>([
