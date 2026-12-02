@@ -26,21 +26,21 @@ export async function applyVoiceEvent(
 ) {
   switch (packet.t) {
     case GatewayDispatchEvents.Ready:
-      return awaitGuilds(
+      return startSessionWithUnknownGuilds(
         sql,
         packet.d.guilds.map((guild) => guild.id),
       );
     case GatewayDispatchEvents.GuildCreate:
-      if (packet.d.unavailable) return forgetGuild(sql, packet.d.id);
-      knowGuild(sql, packet.d.id);
+      if (packet.d.unavailable) return markGuildUnknown(sql, packet.d.id);
+      markGuildKnown(sql, packet.d.id);
       return replaceVoiceStates(
         sql,
         packet.d.id,
         'voice_states' in packet.d ? packet.d.voice_states : [],
       );
     case GatewayDispatchEvents.GuildDelete:
-      if (packet.d.unavailable) return forgetGuild(sql, packet.d.id);
-      knowGuild(sql, packet.d.id);
+      if (packet.d.unavailable) return markGuildUnknown(sql, packet.d.id);
+      markGuildKnown(sql, packet.d.id);
       return replaceVoiceStates(sql, packet.d.id, []);
     case GatewayDispatchEvents.VoiceStateUpdate: {
       const guildId = packet.d.guild_id;
@@ -70,7 +70,7 @@ export function countListeners(
   channelId: string,
   botId: string | undefined,
 ): number | null {
-  if (botId === undefined || isUnknown(sql, guildId)) return null;
+  if (botId === undefined || isGuildUnknown(sql, guildId)) return null;
   return sql
     .exec<{ count: number }>(
       'SELECT COUNT(*) AS count FROM voice_states WHERE guild_id = ? AND channel_id = ? AND user_id != ?',
@@ -81,11 +81,11 @@ export function countListeners(
     .one().count;
 }
 
-function isUnknown(sql: SqlStorage, guildId: string) {
+function isGuildUnknown(sql: SqlStorage, guildId: string) {
   return sql.exec('SELECT 1 FROM unknown_guilds WHERE guild_id = ?', guildId).toArray().length > 0;
 }
 
-function awaitGuilds(sql: SqlStorage, guildIds: string[]) {
+function startSessionWithUnknownGuilds(sql: SqlStorage, guildIds: string[]) {
   sql.exec('DELETE FROM voice_states');
   sql.exec('DELETE FROM unknown_guilds');
   for (const guildId of guildIds) {
@@ -93,12 +93,12 @@ function awaitGuilds(sql: SqlStorage, guildIds: string[]) {
   }
 }
 
-function forgetGuild(sql: SqlStorage, guildId: string) {
+function markGuildUnknown(sql: SqlStorage, guildId: string) {
   sql.exec('INSERT OR IGNORE INTO unknown_guilds (guild_id) VALUES (?)', guildId);
   replaceVoiceStates(sql, guildId, []);
 }
 
-function knowGuild(sql: SqlStorage, guildId: string) {
+function markGuildKnown(sql: SqlStorage, guildId: string) {
   sql.exec('DELETE FROM unknown_guilds WHERE guild_id = ?', guildId);
 }
 
