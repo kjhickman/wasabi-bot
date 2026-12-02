@@ -211,7 +211,7 @@ describe('withUse', () => {
     expect(await usesLeft(sql, 'text', 'kyle', time)).toBe(99);
   });
 
-  it('covers work with a Use of the same Kind, holding no second Use', async () => {
+  it('covers work with a Use of the same Kind, holding no second Use and leaving the cover open', async () => {
     const openai = fakeOpenAI();
     usage = createUsage(sql, openai, time);
 
@@ -225,6 +225,7 @@ describe('withUse', () => {
         },
         cover,
       );
+      await ask(cover);
       return { inner, cover: cover.settle() };
     });
 
@@ -232,7 +233,7 @@ describe('withUse', () => {
       ok: true,
       value: { inner: { ok: true, value: 'covered' }, cover: 'counted' },
     });
-    expect(openai.calls).toHaveLength(1);
+    expect(openai.calls).toHaveLength(2);
     expect(await usesLeft(sql, 'text', 'kyle', time)).toBe(99);
   });
 
