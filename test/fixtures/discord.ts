@@ -4,14 +4,8 @@ import { payloadOf } from './messages.ts';
 const DISCORD_EPOCH_MS = 1_420_070_400_000n;
 
 interface Options {
-  discoveryStatus: number;
-  remaining: number;
-  holdReady: boolean;
-  holdDiscovery: boolean;
-  openDelay: number;
   decisionDelay: number;
   responseDelay: number;
-  resumeStatus: number;
   commandsStatus: number;
 }
 
@@ -35,19 +29,12 @@ async function messagePayload(request: Request) {
 
 export class FakeDiscord extends DurableObject {
   private readonly sockets = new Set<WebSocket>();
-  private readonly discoveryWaiters: (() => void)[] = [];
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const options = this.ctx.storage.kv.get<Options>('options') ?? {
-      discoveryStatus: 200,
-      remaining: 1000,
-      holdReady: false,
-      holdDiscovery: false,
-      openDelay: 0,
       decisionDelay: 0,
       responseDelay: 0,
-      resumeStatus: 101,
       commandsStatus: 200,
     };
     if (url.pathname === '/configure') {
@@ -75,10 +62,6 @@ export class FakeDiscord extends DurableObject {
           .length,
       });
     }
-    if (url.pathname === '/release') {
-      this.discoveryWaiters.splice(0).forEach((resolve) => resolve());
-      return new Response(null, { status: 204 });
-    }
     if (url.pathname === '/emit') {
       const packet = await request.text();
       for (const socket of this.sockets)
@@ -95,16 +78,12 @@ export class FakeDiscord extends DurableObject {
         'discoveries',
         (this.ctx.storage.kv.get<number>('discoveries') ?? 0) + 1,
       );
-      if (options.holdDiscovery)
-        await new Promise<void>((resolve) => this.discoveryWaiters.push(resolve));
-      if (options.discoveryStatus !== 200)
-        return new Response('Rejected', { status: options.discoveryStatus });
       return Response.json({
         url: 'wss://gateway.discord.gg',
         shards: 1,
         session_start_limit: {
           total: 1000,
-          remaining: options.remaining,
+          remaining: 1000,
           reset_after: 600_000,
           max_concurrency: 1,
         },
@@ -183,13 +162,9 @@ export class FakeDiscord extends DurableObject {
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Unexpected outbound request', { status: 502 });
     }
-    if (options.openDelay) await new Promise((resolve) => setTimeout(resolve, options.openDelay));
     const urls = this.ctx.storage.kv.get<string[]>('urls') ?? [];
     urls.push(request.url);
     this.ctx.storage.kv.put('urls', urls);
-    if (url.hostname === 'resume.discord.gg' && options.resumeStatus !== 101) {
-      return new Response('Resume endpoint unavailable', { status: options.resumeStatus });
-    }
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     server.accept();
     this.sockets.add(server);
@@ -208,7 +183,7 @@ export class FakeDiscord extends DurableObject {
       const packets = this.ctx.storage.kv.get<unknown[]>('packets') ?? [];
       packets.push({ ...packet, receivedAt: Date.now() });
       this.ctx.storage.kv.put('packets', packets);
-      if (packet.op === 2 && !options.holdReady) {
+      if (packet.op === 2) {
         const identifies = (this.ctx.storage.kv.get<number>('identifies') ?? 0) + 1;
         this.ctx.storage.kv.put('identifies', identifies);
         sessionId = `fake-session-${identifies}`;
