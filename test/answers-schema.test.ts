@@ -25,6 +25,13 @@ describe('rework answers', () => {
     ).toBe(false);
   });
 
+  it('refuses a decision split by a carriage return, which would break the ticket list', () => {
+    expect(
+      answersSchema.safeParse(answering({ decision: 'Stop after 5 minutes.\rAnd log it.' }))
+        .success,
+    ).toBe(false);
+  });
+
   it('refuses a blank decision, which would post an empty bullet', () => {
     expect(answersSchema.safeParse(answering({ decision: '  ' })).success).toBe(false);
   });
