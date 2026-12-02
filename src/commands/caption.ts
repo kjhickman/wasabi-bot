@@ -37,17 +37,19 @@ export const caption = {
       log.error('Caption download failed', { error });
       return undefined;
     });
-    if (!file) throw new CommandError("I couldn't think of a caption. Try again.");
-    const text = await writeCaption(openai, await dataUrl(file), signal).catch((error: unknown) => {
-      log.error('Caption failed', { error });
-      return '';
-    });
-    if (!text) throw new CommandError("I couldn't think of a caption. Try again.");
+    const text =
+      file &&
+      (await writeCaption(openai, file, signal).catch((error: unknown) => {
+        log.error('Caption failed', { error });
+        return '';
+      }));
+    if (!file || !text) throw new CommandError("I couldn't think of a caption. Try again.");
     return { content: text.slice(0, MAX_MESSAGE_LENGTH), files: inChat ? [] : [file] };
   },
 } satisfies SlashCommand;
 
-async function writeCaption(openai: OpenAIClient, imageUrl: string, signal: AbortSignal) {
+async function writeCaption(openai: OpenAIClient, image: File, signal: AbortSignal) {
+  const imageUrl = await dataUrl(image);
   const response = await openai.respond(
     {
       instructions:
