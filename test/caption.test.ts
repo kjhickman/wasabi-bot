@@ -127,15 +127,6 @@ describe('/caption', () => {
     expect(Uint8Array.from(decoded, (char) => char.charCodeAt(0))).toEqual(bytes);
   });
 
-  it('gives up on a failed caption from a chat reply', async () => {
-    respond = () => Promise.reject(new Error('Unauthorized'));
-
-    await expect(run(undefined, undefined, { inChat: true })).rejects.toEqual(failure);
-    expect(console.error).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: 'Caption failed', error: expect.anything() }),
-    );
-  });
-
   it('keeps a long caption within Discord’s message limit', async () => {
     respond = () => textResponse('a'.repeat(2_500));
 
@@ -206,11 +197,11 @@ describe('/caption', () => {
     },
   );
 
-  it('handles a model provider error', async () => {
+  it.each([false, true])('handles a model provider error (in chat: %s)', async (inChat) => {
     respond = () => Promise.reject(new Error('Unauthorized'));
 
-    await expect(run()).rejects.toEqual(failure);
-    expect(console.error).toHaveBeenCalledWith(
+    await expect(run(undefined, undefined, { inChat })).rejects.toEqual(failure);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ message: 'Caption failed', error: expect.anything() }),
     );
   });
