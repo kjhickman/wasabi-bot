@@ -6,6 +6,7 @@ import { CommandError, type SlashCommand } from './command.ts';
 
 const UNSURE_ANSWERS = ['Yes', 'No', "I don't think so", 'Maybe', 'Try asking again'];
 const QUESTION_LIMIT = 200;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export const conch = {
   definition: {
@@ -51,7 +52,7 @@ function answerFor(choice: string | boolean | undefined) {
 
 function answerQuotingQuestion(question: string, answer: string) {
   const flat = question.replace(/\s+/g, ' ');
-  const characters = Array.from(flat);
+  const characters = Array.from(graphemes.segment(flat), ({ segment }) => segment);
   const shown =
     characters.length > QUESTION_LIMIT
       ? `${characters.slice(0, QUESTION_LIMIT - 1).join('')}…`

@@ -110,13 +110,27 @@ describe('/conch', () => {
     expect(await ask([questionOption(exact)])).toEqual({ content: `> ${exact}\nYes` });
   });
 
-  it('counts a long question in code points, so an emoji is never split, and still asks the model all of it', async () => {
+  it('cuts a long question in the echo but still asks the model all of it', async () => {
     const long = '🙂'.repeat(250);
 
     expect(await ask([questionOption(long)])).toEqual({ content: `> ${'🙂'.repeat(199)}…\nYes` });
     expect(openai.calls).toEqual([
       expect.objectContaining({ body: expect.objectContaining({ input: long }) }),
     ]);
+  });
+
+  it('cuts a question of 201 characters to 199 and an ellipsis', async () => {
+    expect(await ask([questionOption('a'.repeat(201))])).toEqual({
+      content: `> ${'a'.repeat(199)}…\nYes`,
+    });
+  });
+
+  it('counts a long question in what reads as one character, so a joined emoji is never split', async () => {
+    const family = '👨‍👩‍👧';
+
+    expect(await ask([questionOption(family.repeat(201))])).toEqual({
+      content: `> ${family.repeat(199)}…\nYes`,
+    });
   });
 
   it('keeps a multi-line question on one quoted line, so its line breaks cannot fake an answer', async () => {
