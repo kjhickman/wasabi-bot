@@ -130,6 +130,7 @@ async function startRadio({ readyTimeoutMs = 1_000, audioTimeoutMs = 1_000 } = {
       channelId: string;
       adapterCreator: (methods: object) => { sendPayload: (payload: object) => boolean };
     }) => {
+      clock.now += 5;
       config
         .adapterCreator({})
         .sendPayload({ op: 4, d: { guild_id: config.guildId, channel_id: config.channelId } });
@@ -138,6 +139,7 @@ async function startRadio({ readyTimeoutMs = 1_000, audioTimeoutMs = 1_000 } = {
       return connection;
     }) as unknown as JoinVoiceChannel,
     spawn: ((_command: string, args: string[], _options: SpawnOptions) => {
+      clock.now += 20;
       const url = valueAfter(args, '-i') ?? '';
       const ffmpeg = new FakeFfmpeg(args, () => events.push(`kill ${url}`));
       events.push(`spawn ${url}`);
@@ -267,6 +269,16 @@ describe('radio voice container /play', () => {
   });
 });
 
+describe('radio voice container voice-state callback', () => {
+  it("posts the voice adapter's voice-state payload to the Gateway callback", async () => {
+    const radio = await startRadio();
+
+    await playStation(radio, STATION);
+
+    expect(radio.callbacks).toEqual([{ op: 4, d: { guild_id: '300', channel_id: '100' } }]);
+  });
+});
+
 describe('radio voice container play timings', () => {
   function loggedTimings() {
     const line = vi
@@ -289,12 +301,11 @@ describe('radio voice container play timings', () => {
     radio.player.setStatus('playing');
     await reply;
 
-    expect(radio.callbacks).toEqual([{ op: 4, d: { guild_id: '300', channel_id: '100' } }]);
     expect(loggedTimings()).toEqual({
       message: 'Play timings (ms)',
       joinStarted: 0,
-      voiceStateSent: 0,
-      ffmpegSpawned: 0,
+      voiceStateSent: 5,
+      ffmpegSpawned: 25,
       voiceReady: 600,
       playerPlaying: 1_250,
     });
@@ -309,8 +320,8 @@ describe('radio voice container play timings', () => {
     expect(loggedTimings()).toEqual({
       message: 'Play timings (ms)',
       joinStarted: 0,
-      voiceStateSent: 0,
-      ffmpegSpawned: 0,
+      voiceStateSent: 5,
+      ffmpegSpawned: 25,
     });
   });
 });
