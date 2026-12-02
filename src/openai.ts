@@ -1,4 +1,5 @@
 import { tracing } from 'cloudflare:workers';
+import { Buffer } from 'node:buffer';
 import OpenAI from 'openai';
 import type { Decision, DecisionCreateParams } from 'openai/resources/decisions';
 import type {
@@ -141,5 +142,6 @@ function imageTokens({ usage }: ImagesResponse): Attributes {
 function decodeImage(images: ImagesResponse) {
   const base64 = images.data?.[0]?.b64_json;
   if (!base64) throw new Error('OpenAI returned no image');
-  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  const bytes = Buffer.from(base64, 'base64');
+  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }

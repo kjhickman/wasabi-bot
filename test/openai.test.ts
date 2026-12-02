@@ -207,6 +207,20 @@ describe('generateImage', () => {
     ]);
   });
 
+  it('decodes every byte value of the image intact', async () => {
+    const bytes = Uint8Array.from({ length: 256 }, (_, byte) => byte);
+    answer = () =>
+      Response.json({
+        created: 0,
+        data: [{ b64_json: btoa(String.fromCharCode(...bytes)) }],
+        usage: { input_tokens: 9, output_tokens: 1_000, total_tokens: 1_009 },
+      });
+
+    const image = await openai.generateImage({ prompt: 'a frog' }, { signal });
+
+    expect([...image]).toEqual([...bytes]);
+  });
+
   it.each([
     { created: 0, data: [] },
     { created: 0, data: [{ url: 'https://example.com/a.png' }] },
