@@ -223,4 +223,21 @@ describe('/caption', () => {
     await expect(reply).rejects.toEqual(failure);
     expect(openai.calls).toHaveLength(1);
   });
+
+  it('gives up without asking OpenAI when the caller deadline passes during the download', async () => {
+    const deadline = new AbortController();
+    fetchMock.mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) =>
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)),
+        ),
+    );
+
+    const reply = run(undefined, undefined, { signal: deadline.signal });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    deadline.abort();
+
+    await expect(reply).rejects.toEqual(failure);
+    expect(openai.calls).toEqual([]);
+  });
 });
