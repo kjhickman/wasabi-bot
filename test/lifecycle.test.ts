@@ -367,12 +367,12 @@ describe('Gateway Lifecycle', () => {
     });
 
     it.each([
-      [null, 60],
-      ['5', 60],
-      ['120', 120],
+      { header: 'no Retry-After', retryAfter: null, seconds: 60 },
+      { header: 'a shorter Retry-After', retryAfter: '5', seconds: 60 },
+      { header: 'a longer Retry-After', retryAfter: '120', seconds: 120 },
     ])(
-      'waits %s seconds of Retry-After as %s seconds after a rate-limited discovery',
-      async (retryAfter, seconds) => {
+      'waits $seconds seconds after a rate-limited discovery with $header',
+      async ({ retryAfter, seconds }) => {
         const headers: Record<string, string> = retryAfter ? { 'Retry-After': retryAfter } : {};
         discovery = () => new Response('Too many', { status: 429, headers });
         const g = gateway();
