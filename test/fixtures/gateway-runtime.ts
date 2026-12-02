@@ -22,7 +22,6 @@ interface DiscordState {
   discoveries: number;
   connections: number;
   callbackTimes: number[];
-  closeCodes: number[];
   commandSyncs: unknown[];
   historyReads: number;
   responseInputs: ResponseInputItem[][];
@@ -31,11 +30,9 @@ interface DiscordState {
 interface Status {
   started: boolean;
   connected: boolean;
-  retryAt: string | null;
   error: string | null;
   lastEvent: string | null;
   commandsError: string | null;
-  stopAt: string | null;
 }
 
 export async function buildWorkers() {

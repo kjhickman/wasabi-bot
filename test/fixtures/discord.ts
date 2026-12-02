@@ -54,7 +54,6 @@ export class FakeDiscord extends DurableObject {
         decisions: this.ctx.storage.kv.get('decisions') ?? 0,
         discoveries: this.ctx.storage.kv.get('discoveries') ?? 0,
         callbackTimes: this.ctx.storage.kv.get('callbackTimes') ?? [],
-        closeCodes: this.ctx.storage.kv.get('closeCodes') ?? [],
         commandSyncs: this.ctx.storage.kv.get('commandSyncs') ?? [],
         historyReads: this.ctx.storage.kv.get<number>('historyReads') ?? 0,
         responseInputs: this.ctx.storage.kv.get<unknown[][]>('responseInputs') ?? [],
@@ -171,9 +170,6 @@ export class FakeDiscord extends DurableObject {
     let sessionId: string | undefined;
     server.addEventListener('close', (event) => {
       this.sockets.delete(server);
-      const codes = this.ctx.storage.kv.get<number[]>('closeCodes') ?? [];
-      codes.push(event.code);
-      this.ctx.storage.kv.put('closeCodes', codes);
       if (sessionId && (event.code === 1000 || event.code === 1001)) {
         this.ctx.storage.kv.put(`session:${sessionId}`, false);
       }
