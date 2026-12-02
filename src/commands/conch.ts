@@ -5,7 +5,7 @@ import type { OpenAIClient } from '../openai.ts';
 import { CommandError, type SlashCommand } from './command.ts';
 
 const UNSURE_ANSWERS = ['Yes', 'No', "I don't think so", 'Maybe', 'Try asking again'];
-const QUESTION_LIMIT = 200;
+const QUOTED_QUESTION_LIMIT = 200;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export const conch = {
@@ -54,8 +54,8 @@ function answerQuotingQuestion(question: string, answer: string) {
   const flat = question.replace(/\s+/g, ' ');
   const characters = Array.from(graphemes.segment(flat), ({ segment }) => segment);
   const shown =
-    characters.length > QUESTION_LIMIT
-      ? `${characters.slice(0, QUESTION_LIMIT - 1).join('')}…`
+    characters.length > QUOTED_QUESTION_LIMIT
+      ? `${characters.slice(0, QUOTED_QUESTION_LIMIT - 1).join('')}…`
       : flat;
   return `> ${escapeMarkdown(shown)}\n${answer}`;
 }
