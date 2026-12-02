@@ -380,7 +380,7 @@ describe('running Slash Commands', () => {
       {
         content: '> a frog',
         allowed_mentions: NO_MENTIONS,
-        attachments: [{ id: 0, filename: 'image.png' }],
+        attachments: [{ id: 0, filename: 'image.webp' }],
       },
     ]);
     expect(span('/imagine')).toEqual({ outcome: 'ok', use: 'counted' });
@@ -566,7 +566,7 @@ describe('encoding Discord payloads', () => {
       {
         content: '> a frog',
         allowed_mentions: NO_MENTIONS,
-        attachments: [{ id: 0, filename: 'image.png' }],
+        attachments: [{ id: 0, filename: 'image.webp' }],
       },
     ]);
   });

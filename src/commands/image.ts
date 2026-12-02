@@ -7,7 +7,8 @@ import { CommandError, type SlashCommand } from './command.ts';
 const IMAGE_OPTIONS = {
   size: 'auto',
   quality: 'medium',
-  output_format: 'png',
+  output_format: 'webp',
+  output_compression: 80,
 } as const;
 const EDITABLE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_PROMPT_LENGTH = 1_000;
@@ -87,7 +88,7 @@ async function respond(prompt: string, create: () => Promise<Uint8Array>) {
     const bytes = await create();
     return {
       content: `> ${prompt.replace(/\s+/g, ' ')}`,
-      files: [new File([bytes], 'image.png', { type: 'image/png' })],
+      files: [new File([bytes], 'image.webp', { type: 'image/webp' })],
     };
   } catch (error) {
     if (error instanceof ModerationBlockedError) {

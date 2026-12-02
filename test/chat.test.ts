@@ -380,7 +380,7 @@ describe('replyToMessage', () => {
     expect(requests()).toHaveLength(1);
     expect(sentReply()).toMatchObject({
       content: '> a frog in a hat\n-# used /imagine',
-      attachments: [{ id: 0, filename: 'image.png' }],
+      attachments: [{ id: 0, filename: 'image.webp' }],
     });
   });
 
@@ -507,11 +507,11 @@ describe('replyToMessage', () => {
     });
     expect(sentReply()).toMatchObject({
       content: 'Here you go!\n-# used /imagine',
-      attachments: [{ id: 0, filename: 'image.png' }],
+      attachments: [{ id: 0, filename: 'image.webp' }],
     });
     expect(sentPost().body).toBeInstanceOf(FormData);
     const file = (sentPost().body as FormData).get('files[0]') as File;
-    expect(file.type).toBe('image/png');
+    expect(file.type).toBe('image/webp');
     expect(await file.text()).toBe('image');
   });
 
@@ -546,7 +546,7 @@ describe('replyToMessage', () => {
 
     expect(sentReply()).toMatchObject({
       content: '-# used /imagine',
-      attachments: [{ id: 0, filename: 'image.png' }],
+      attachments: [{ id: 0, filename: 'image.webp' }],
     });
   });
 

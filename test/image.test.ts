@@ -88,8 +88,8 @@ async function expectImage(response: Awaited<ReturnType<typeof runImagine>>, quo
     files: [expect.any(File)],
   });
   const file = response.files![0]!;
-  expect(file.name).toBe('image.png');
-  expect(file.type).toBe('image/png');
+  expect(file.name).toBe('image.webp');
+  expect(file.type).toBe('image/webp');
   expect(await file.text()).toBe('new image');
 }
 
@@ -104,7 +104,8 @@ describe('/imagine', () => {
         body: {
           size: 'auto',
           quality: 'medium',
-          output_format: 'png',
+          output_format: 'webp',
+          output_compression: 80,
           prompt: 'a frog\n in a hat',
         },
       },
@@ -150,7 +151,8 @@ describe('/edit', () => {
         body: {
           size: 'auto',
           quality: 'medium',
-          output_format: 'png',
+          output_format: 'webp',
+          output_compression: 80,
           image: expect.any(File),
           prompt: 'give it a party hat',
         },
