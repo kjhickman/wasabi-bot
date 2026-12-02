@@ -30,7 +30,11 @@ type Dependencies = {
   createAudioPlayer: typeof createAudioPlayer;
   readyTimeoutMs: number;
   audioTimeoutMs: number;
+  now: () => number;
+  fetch: typeof fetch;
 };
+
+type PlayStep = 'joinStarted' | 'voiceStateSent' | 'ffmpegSpawned' | 'voiceReady' | 'playerPlaying';
 
 const production: Dependencies = {
   spawn,
@@ -38,9 +42,11 @@ const production: Dependencies = {
   createAudioPlayer,
   readyTimeoutMs: READY_TIMEOUT_MS,
   audioTimeoutMs: AUDIO_TIMEOUT_MS,
+  now: () => performance.now(),
+  fetch: (input, init) => fetch(input, init),
 };
 
-type Route = (body: any) => unknown;
+type Route = (body: any, arrivedAt: number) => unknown;
 
 async function readJson(request: IncomingMessage) {
   let text = '';
@@ -53,8 +59,14 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
   let connection: VoiceConnection | undefined;
   let adapter: DiscordGatewayAdapterLibraryMethods | undefined;
   let ffmpeg: ChildProcess | undefined;
+  let timings: { arrivedAt: number; steps: Partial<Record<PlayStep, number>> } | undefined;
   const player = deps.createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
 
+  function reached(step: PlayStep) {
+    if (timings) timings.steps[step] ??= Math.round(deps.now() - timings.arrivedAt);
+  }
+
+  player.on(AudioPlayerStatus.Playing, () => reached('playerPlaying'));
   player.on('error', (error) => console.error('Audio error:', error.message));
   player.on(AudioPlayerStatus.Idle, (oldState) => {
     if (ffmpeg && oldState.status === AudioPlayerStatus.Playing) leave();
@@ -66,6 +78,7 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
     });
     child.on('error', (error) => console.error('ffmpeg failed to start:', error.message));
     ffmpeg = child;
+    reached('ffmpegSpawned');
     player.play(createAudioResource(child.stdout, { inputType: StreamType.OggOpus }));
   }
 
@@ -77,6 +90,7 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
   }
 
   function join(guildId: string, channelId: string) {
+    reached('joinStarted');
     if (connection) {
       if (connection.joinConfig.channelId !== channelId) {
         connection.rejoin({ channelId, selfDeaf: true, selfMute: false });
@@ -91,11 +105,13 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
         adapter = methods;
         return {
           sendPayload: (payload) => {
-            void fetch(`${CALLBACK_URL}/gateway`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-            })
+            reached('voiceStateSent');
+            void deps
+              .fetch(`${CALLBACK_URL}/gateway`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              })
               .then((response) => {
                 if (!response.ok) console.error(`Gateway callback failed: HTTP ${response.status}`);
               })
@@ -110,6 +126,7 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
     });
     joined.subscribe(player);
     joined.on('stateChange', (from, to) => console.log(`Voice: ${from.status} -> ${to.status}`));
+    joined.on(VoiceConnectionStatus.Ready, () => reached('voiceReady'));
     joined.on('error', (error) => console.error('Voice error:', error.message));
     joined.on(VoiceConnectionStatus.Disconnected, async () => {
       try {
@@ -135,26 +152,34 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
     connection?.destroy();
   }
 
-  async function play({
-    guildId,
-    channelId,
-    url,
-  }: {
-    guildId: string;
-    channelId: string;
-    url: string;
-  }) {
+  async function play(
+    { guildId, channelId, url }: { guildId: string; channelId: string; url: string },
+    arrivedAt: number,
+  ) {
+    timings = { arrivedAt, steps: {} };
+    const played = timings;
+    try {
+      return await joinAndStream(guildId, channelId, url);
+    } finally {
+      if (timings === played) timings = undefined;
+      console.log(JSON.stringify({ message: 'Play timings (ms)', ...played.steps }));
+    }
+  }
+
+  async function joinAndStream(guildId: string, channelId: string, url: string) {
     const voice = join(guildId, channelId);
     stopStream();
     startStream(url);
     try {
       await entersState(voice, VoiceConnectionStatus.Ready, deps.readyTimeoutMs);
+      reached('voiceReady');
     } catch {
       leave();
       return "I couldn't join your voice channel. Check that I can connect and speak there.";
     }
     try {
       await entersState(player, AudioPlayerStatus.Playing, deps.audioTimeoutMs);
+      reached('playerPlaying');
     } catch {
       leave();
       return "That station isn't streaming right now. Try another one.";
@@ -169,10 +194,11 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
       if (t === 'VOICE_SERVER_UPDATE') adapter?.onVoiceServerUpdate(d);
       return { ok: true };
     },
-    'POST /play': async (body) => ({ error: await play(body) }),
+    'POST /play': async (body, arrivedAt) => ({ error: await play(body, arrivedAt) }),
   };
 
   return createServer(async (request, response) => {
+    const arrivedAt = deps.now();
     const route =
       routes[`${request.method} ${new URL(request.url ?? '/', 'http://container').pathname}`];
     if (!route) {
@@ -180,7 +206,7 @@ export function createRadioServer(overrides: Partial<Dependencies> = {}) {
       return;
     }
     try {
-      const body = await route(await readJson(request));
+      const body = await route(await readJson(request), arrivedAt);
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     } catch (error) {
       console.error('Request failed:', error);

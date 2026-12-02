@@ -114,11 +114,25 @@ async function startRadio({ readyTimeoutMs = 1_000, audioTimeoutMs = 1_000 } = {
   const connections: FakeConnection[] = [];
   const ffmpegs: FakeFfmpeg[] = [];
   const player = new FakePlayer();
+  const clock = { now: 0 };
+  const callbacks: unknown[] = [];
   const server = createRadioServer({
     readyTimeoutMs,
     audioTimeoutMs,
+    now: () => clock.now,
+    fetch: (async (_url: string, init: RequestInit) => {
+      callbacks.push(JSON.parse(init.body as string));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch,
     createAudioPlayer: (() => player) as unknown as CreateAudioPlayer,
-    joinVoiceChannel: ((config: { channelId: string }) => {
+    joinVoiceChannel: ((config: {
+      guildId: string;
+      channelId: string;
+      adapterCreator: (methods: object) => { sendPayload: (payload: object) => boolean };
+    }) => {
+      config
+        .adapterCreator({})
+        .sendPayload({ op: 4, d: { guild_id: config.guildId, channel_id: config.channelId } });
       const connection = new FakeConnection(config.channelId);
       connections.push(connection);
       return connection;
@@ -147,6 +161,8 @@ async function startRadio({ readyTimeoutMs = 1_000, audioTimeoutMs = 1_000 } = {
     connections,
     ffmpegs,
     player,
+    clock,
+    callbacks,
     connection: () => first(connections, 'voice connection'),
     ffmpeg: () => first(ffmpegs, 'ffmpeg process'),
     play: (station: { url: string }) =>
@@ -173,6 +189,7 @@ async function playStation(radio: Radio, station: { url: string }) {
 const servers: Server[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -247,5 +264,53 @@ describe('radio voice container /play', () => {
       `spawn ${OTHER_STATION.url}`,
     ]);
     expect(radio.ffmpegs[1]?.killed).toBe(false);
+  });
+});
+
+describe('radio voice container play timings', () => {
+  function loggedTimings() {
+    const line = vi
+      .mocked(console.log)
+      .mock.calls.map(([entry]) => String(entry))
+      .find((entry) => entry.includes('Play timings'));
+    return line && JSON.parse(line);
+  }
+
+  it('logs each step of a play in milliseconds since the request arrived', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const radio = await startRadio();
+    radio.clock.now = 10_000;
+
+    const reply = radio.play(STATION);
+    await vi.waitFor(() => expect(radio.ffmpegs).toHaveLength(1));
+    radio.clock.now = 10_600;
+    radio.connection().setStatus('ready');
+    radio.clock.now = 11_250;
+    radio.player.setStatus('playing');
+    await reply;
+
+    expect(radio.callbacks).toEqual([{ op: 4, d: { guild_id: '300', channel_id: '100' } }]);
+    expect(loggedTimings()).toEqual({
+      message: 'Play timings (ms)',
+      joinStarted: 0,
+      voiceStateSent: 0,
+      ffmpegSpawned: 0,
+      voiceReady: 600,
+      playerPlaying: 1_250,
+    });
+  });
+
+  it('logs the steps a play reached when voice never becomes ready', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const radio = await startRadio({ readyTimeoutMs: 10 });
+
+    expect(await radio.play(STATION)).toEqual({ error: JOIN_ERROR });
+
+    expect(loggedTimings()).toEqual({
+      message: 'Play timings (ms)',
+      joinStarted: 0,
+      voiceStateSent: 0,
+      ffmpegSpawned: 0,
+    });
   });
 });
