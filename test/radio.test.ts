@@ -822,10 +822,21 @@ describe('/radio autocomplete', () => {
     await handle(typing('jazz'));
     await vi.waitFor(() =>
       expect(console.error).toHaveBeenCalledWith(
-        expect.objectContaining({ message: 'Radio early start failed', guildId: '300' }),
+        expect.objectContaining({ message: 'Radio unreachable for early start', guildId: '300' }),
       ),
     );
 
+    expect(callbacks()[0].data.choices).toHaveLength(1);
+  });
+
+  it('still suggests stations when the stored voice states cannot be read', async () => {
+    vi.spyOn(env, 'cachedVoiceChannel').mockImplementation(() => {
+      throw new Error('SQLITE_BUSY');
+    });
+
+    await handle(typing('jazz'));
+
+    expect(startEarly).not.toHaveBeenCalled();
     expect(callbacks()[0].data.choices).toHaveLength(1);
   });
 

@@ -41,10 +41,10 @@ export const radio = {
     ],
   },
   autocomplete(data, { env, signal, guildId, userId }) {
-    if (guildId && userId && env.cachedVoiceChannel(guildId, userId)) {
-      env.RADIO.getByName(guildId)
-        .startEarly(guildId)
-        .catch((error: unknown) => log.error('Radio early start failed', { guildId, error }));
+    if (guildId && userId) {
+      startRadioForListener(env, guildId, userId).catch((error: unknown) =>
+        log.error('Radio unreachable for early start', { guildId, error }),
+      );
     }
     const typed = subcommandOptions(data.options).find(
       (option) => 'focused' in option && option.focused,
@@ -102,6 +102,11 @@ function subcommandOptions(options: APIApplicationCommandInteractionDataOption[]
   return subcommand?.type === ApplicationCommandOptionType.Subcommand
     ? (subcommand.options ?? [])
     : [];
+}
+
+async function startRadioForListener(env: CommandEnv, guildId: string, userId: string) {
+  if (!env.cachedVoiceChannel(guildId, userId)) return;
+  await env.RADIO.getByName(guildId).startEarly(guildId);
 }
 
 async function voiceChannel(env: CommandEnv, guildId: string, userId: string, signal: AbortSignal) {
