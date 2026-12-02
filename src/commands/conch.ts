@@ -36,23 +36,27 @@ export const conch = {
     } catch (error) {
       log.error('Conch command failed', { error, input: preview(question) });
     }
-    if (choice === 'yes') return { content: withQuestion(question, 'Yes') };
-    if (choice === 'no') return { content: withQuestion(question, 'No') };
-    if (choice === 'unsure') {
-      const answer = UNSURE_ANSWERS[Math.floor(Math.random() * UNSURE_ANSWERS.length)]!;
-      return { content: withQuestion(question, answer) };
-    }
-    throw new CommandError("The conch couldn't answer. Try again.");
+    const answer = answerFor(choice);
+    if (!answer) throw new CommandError("The conch couldn't answer. Try again.");
+    return { content: answerQuotingQuestion(question, answer) };
   },
 } satisfies SlashCommand;
 
-function withQuestion(question: string, answer: string) {
-  const characters = Array.from(question);
-  const quoted =
+function answerFor(choice: string | boolean | undefined) {
+  if (choice === 'yes') return 'Yes';
+  if (choice === 'no') return 'No';
+  if (choice === 'unsure') return UNSURE_ANSWERS[Math.floor(Math.random() * UNSURE_ANSWERS.length)];
+  return undefined;
+}
+
+function answerQuotingQuestion(question: string, answer: string) {
+  const flat = question.replace(/\s+/g, ' ');
+  const characters = Array.from(flat);
+  const shown =
     characters.length > QUESTION_LIMIT
-      ? `${characters.slice(0, QUESTION_LIMIT).join('')}…`
-      : question;
-  return `> ${escapeMarkdown(quoted)}\n${answer}`;
+      ? `${characters.slice(0, QUESTION_LIMIT - 1).join('')}…`
+      : flat;
+  return `> ${escapeMarkdown(shown)}\n${answer}`;
 }
 
 async function decide(openai: OpenAIClient, question: string, signal: AbortSignal) {

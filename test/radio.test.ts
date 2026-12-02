@@ -508,11 +508,13 @@ describe('/radio', () => {
   });
 
   it('escapes markdown in station names', async () => {
-    stations = [{ ...JAZZ, name: '*Smooth* Jazz_FM' }];
+    stations = [{ ...JAZZ, name: '*Smooth* Jazz_FM #1 > [live]' }];
 
     const response = await radio.execute(playCommand('jazz'), { ...caller, env, signal });
 
-    expect(response.content).toBe('Playing **\\*Smooth\\* Jazz\\_FM** in <#400>.');
+    expect(response.content).toBe(
+      'Playing **\\*Smooth\\* Jazz\\_FM \\#1 \\> \\[live]** in <#400>.',
+    );
   });
 
   it('asks the caller to join a voice channel first', async () => {

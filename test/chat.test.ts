@@ -363,6 +363,16 @@ describe('replyToMessage', () => {
     expect(typedBeforeReply).toBe(typing);
   });
 
+  it('sends a conch answer with its question as the reply when the model says to', async () => {
+    respond = () =>
+      toolCalls(['conch', { question: 'Is Overwatch good?', reply_with_result: true }]);
+
+    await replyToMessage(mention, options());
+
+    expect(requests()).toHaveLength(1);
+    expect(sentReply().content).toBe('> Is Overwatch good?\nYes\n-# used /conch');
+  });
+
   it('sends an image a command makes as the reply when the model says to', async () => {
     respond = () => toolCalls(['imagine', { prompt: 'a frog in a hat', reply_with_result: true }]);
 

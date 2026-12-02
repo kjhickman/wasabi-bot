@@ -100,7 +100,7 @@ describe('/conch', () => {
 
   it('escapes formatting in the echoed question', async () => {
     expect(await ask([questionOption('Is *this* `ok` | [x] #1 > 2 ~ _ \\ end?')])).toEqual({
-      content: '> Is \\*this\\* \\`ok\\` \\| \\[x\\] \\#1 \\> 2 \\~ \\_ \\\\ end?\nYes',
+      content: '> Is \\*this\\* \\`ok\\` \\| \\[x] \\#1 \\> 2 \\~ \\_ \\\\ end?\nYes',
     });
   });
 
@@ -110,13 +110,19 @@ describe('/conch', () => {
     expect(await ask([questionOption(exact)])).toEqual({ content: `> ${exact}\nYes` });
   });
 
-  it('cuts a long question at 200 characters without splitting an emoji, and still asks the model all of it', async () => {
+  it('counts a long question in code points, so an emoji is never split, and still asks the model all of it', async () => {
     const long = '🙂'.repeat(250);
 
-    expect(await ask([questionOption(long)])).toEqual({ content: `> ${'🙂'.repeat(200)}…\nYes` });
+    expect(await ask([questionOption(long)])).toEqual({ content: `> ${'🙂'.repeat(199)}…\nYes` });
     expect(openai.calls).toEqual([
       expect.objectContaining({ body: expect.objectContaining({ input: long }) }),
     ]);
+  });
+
+  it('keeps a multi-line question on one quoted line, so its line breaks cannot fake an answer', async () => {
+    expect(await ask([questionOption('Is it?\nYes\n\treally')])).toEqual({
+      content: '> Is it? Yes really\nYes',
+    });
   });
 
   it.each<{ options: APIApplicationCommandInteractionDataOption[] | undefined }>([
