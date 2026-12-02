@@ -38,11 +38,13 @@ const fetchMock = vi.fn<typeof fetch>();
 const play = vi.fn();
 const stop = vi.fn();
 const isPlaying = vi.fn<() => Promise<boolean>>();
+const startEarly = vi.fn<(guildId: string) => Promise<void>>();
 const gatewayVoiceChannels = new Map<string, string>();
 const env = {
   DISCORD_BOT_TOKEN: 'bot-token',
   RADIO: {
-    getByName: (name: string) => (name === '300' ? { play, stop, isPlaying } : undefined),
+    getByName: (name: string) =>
+      name === '300' ? { play, stop, isPlaying, startEarly } : undefined,
   },
   cachedVoiceChannel: (guildId: string, userId: string) =>
     gatewayVoiceChannels.get(`${guildId}/${userId}`),
@@ -131,6 +133,7 @@ beforeEach(() => {
   play.mockReset().mockResolvedValue(undefined);
   stop.mockReset().mockResolvedValue(false);
   isPlaying.mockReset().mockResolvedValue(false);
+  startEarly.mockReset().mockResolvedValue(undefined);
   fetchMock.mockReset().mockImplementation(async (input) => {
     const url = new URL(String(input));
     if (url.pathname === '/json/stations/search') {
@@ -784,6 +787,46 @@ describe('/radio autocomplete', () => {
       url: JAZZ_STREAM,
     });
     expect(edits()).toEqual([{ content: PLAYING, allowed_mentions: { parse: [] } }]);
+  });
+
+  it("starts the Guild's Radio early for someone in one of its voice channels", async () => {
+    joinVoice('300', '200', '400');
+
+    await handle(typing('jazz'));
+
+    expect(startEarly).toHaveBeenCalledExactlyOnceWith('300');
+  });
+
+  it('starts nothing early for someone not in a voice channel', async () => {
+    joinVoice('300', '201', '400');
+
+    await handle(typing('jazz'));
+
+    expect(startEarly).not.toHaveBeenCalled();
+  });
+
+  it('suggests stations without waiting for the early start', async () => {
+    joinVoice('300', '200', '400');
+    startEarly.mockReturnValue(new Promise(() => {}));
+
+    await handle(typing('jazz'));
+
+    expect(callbacks()).toHaveLength(1);
+    expect(callbacks()[0].data.choices).toHaveLength(1);
+  });
+
+  it('still suggests stations when the early start cannot reach the Radio', async () => {
+    joinVoice('300', '200', '400');
+    startEarly.mockRejectedValue(new Error('Durable Object reset'));
+
+    await handle(typing('jazz'));
+    await vi.waitFor(() =>
+      expect(console.error).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Radio early start failed', guildId: '300' }),
+      ),
+    );
+
+    expect(callbacks()[0].data.choices).toHaveLength(1);
   });
 
   it('suggests the same stations for the empty query without asking again', async () => {

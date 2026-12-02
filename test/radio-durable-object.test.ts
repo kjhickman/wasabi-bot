@@ -203,6 +203,69 @@ describe('Radio', () => {
     expect(container.running).toBe(false);
   });
 
+  it('plays in a container started early without starting another', async () => {
+    await radio.startEarly('300');
+
+    expect(await radio.play('300', '400', STATION)).toBeUndefined();
+    expect(container.start).toHaveBeenCalledOnce();
+    expect(container.paths()).toEqual(['/status', '/play']);
+  });
+
+  it('starts one container for an early start and a play that arrive together', async () => {
+    const [, result] = await Promise.all([
+      radio.startEarly('300'),
+      radio.play('300', '400', STATION),
+      radio.startEarly('300'),
+    ]);
+
+    expect(result).toBeUndefined();
+    expect(container.start).toHaveBeenCalledOnce();
+  });
+
+  it('stays stopped while a container started early is running', async () => {
+    await radio.startEarly('300');
+
+    expect(container.running).toBe(true);
+    expect(await radio.isPlaying()).toBe(false);
+    expect(alarm).toBeNull();
+  });
+
+  it('starts nothing early while it is playing', async () => {
+    kv.set('playing', { guildId: '300', channelId: '400', startedAt: Date.now() });
+
+    await radio.startEarly('300');
+
+    expect(container.start).not.toHaveBeenCalled();
+  });
+
+  it('destroys a container started early that never becomes healthy, so a play boots afresh', async () => {
+    container.replies['/status'] = () => new Response(null, { status: 503 });
+    const starting = radio.startEarly('300');
+    await vi.runAllTimersAsync();
+    await starting;
+
+    expect(container.destroy).toHaveBeenCalledOnce();
+    expect(container.running).toBe(false);
+    expect(gatewayStub.updateVoiceState).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Radio early start failed', guildId: '300' }),
+    );
+
+    container.replies['/status'] = () => Response.json({ active: true });
+    expect(await radio.play('300', '400', STATION)).toBeUndefined();
+    expect(container.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets a container started early stop on its own without leaving voice', async () => {
+    await radio.startEarly('300');
+
+    container.crash();
+    await settle();
+
+    expect(gatewayStub.updateVoiceState).not.toHaveBeenCalled();
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
   it('reports whether it is playing', async () => {
     expect(await radio.isPlaying()).toBe(false);
 

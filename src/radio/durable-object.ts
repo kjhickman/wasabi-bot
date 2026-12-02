@@ -82,6 +82,16 @@ export class Radio extends DurableObject<Env> {
     return undefined;
   }
 
+  async startEarly(guildId: string) {
+    if (this.playing) return;
+    try {
+      await this.boot(guildId);
+    } catch (error) {
+      log.error('Radio early start failed', { guildId, error });
+      await this.destroyContainer().catch(() => {});
+    }
+  }
+
   async stop() {
     const playing = this.playing;
     await this.shutDown(playing?.guildId);
@@ -178,10 +188,14 @@ export class Radio extends DurableObject<Env> {
     }
   }
 
-  private async shutDown(guildId: string | undefined) {
+  private async destroyContainer() {
     this.intentionalStop = true;
     const container = this.ctx.container!;
     if (container.running) await container.destroy();
+  }
+
+  private async shutDown(guildId: string | undefined) {
+    await this.destroyContainer();
     if (guildId) await leaveVoice(this.env, guildId);
     this.ctx.storage.kv.delete('playing');
     await this.ctx.storage.deleteAlarm();

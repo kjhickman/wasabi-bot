@@ -55,6 +55,7 @@ export interface Runner {
   run(data: CommandData, caller: Caller, options: RunOptions): Promise<RunResult>;
   autocomplete(
     data: APIApplicationCommandAutocompleteInteraction['data'],
+    caller: Pick<Caller, 'userId' | 'guildId'>,
     signal: AbortSignal,
   ): Promise<APIApplicationCommandOptionChoice[]>;
 }
@@ -205,13 +206,15 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
         );
     },
 
-    autocomplete(data, signal) {
+    autocomplete(data, { userId, guildId }, signal) {
       const command = slashByName.get(data.name);
       if (!command?.autocomplete) return Promise.resolve([]);
-      return command.autocomplete(data, env, signal).catch((error: unknown) => {
-        log.error('Autocomplete failed', { command: commandName(data), error });
-        return [];
-      });
+      return command
+        .autocomplete(data, { env, signal, userId, guildId })
+        .catch((error: unknown) => {
+          log.error('Autocomplete failed', { command: commandName(data), error });
+          return [];
+        });
     },
   };
 }

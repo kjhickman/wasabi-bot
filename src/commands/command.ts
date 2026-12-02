@@ -27,6 +27,8 @@ export interface CommandContext {
   openai?: never;
 }
 
+export type AutocompleteContext = Pick<CommandContext, 'env' | 'signal' | 'userId' | 'guildId'>;
+
 export interface ModelCommandContext extends Omit<CommandContext, 'openai'> {
   openai: OpenAIClient;
 }
@@ -37,8 +39,7 @@ interface SlashCommandBase {
   textOnlyInChat?: boolean;
   autocomplete?(
     data: APIApplicationCommandAutocompleteInteraction['data'],
-    env: CommandEnv,
-    signal: AbortSignal,
+    context: AutocompleteContext,
   ): Promise<APIApplicationCommandOptionChoice[]>;
 }
 

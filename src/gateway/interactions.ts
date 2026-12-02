@@ -112,7 +112,13 @@ async function answer(
   if (interaction.type === InteractionType.ApplicationCommandAutocomplete) {
     const budget = deadline - Date.now() - CALLBACK_BUDGET_MS;
     const choices =
-      budget > 0 ? await runner.autocomplete(interaction.data, AbortSignal.timeout(budget)) : [];
+      budget > 0
+        ? await runner.autocomplete(
+            interaction.data,
+            { userId: user.id, guildId: interaction.guild_id },
+            AbortSignal.timeout(budget),
+          )
+        : [];
     const sent = await callback({
       type: InteractionResponseType.ApplicationCommandAutocompleteResult,
       data: { choices },

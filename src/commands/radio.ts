@@ -40,7 +40,12 @@ export const radio = {
       },
     ],
   },
-  autocomplete(data, _env, signal) {
+  autocomplete(data, { env, signal, guildId, userId }) {
+    if (guildId && userId && env.cachedVoiceChannel(guildId, userId)) {
+      env.RADIO.getByName(guildId)
+        .startEarly(guildId)
+        .catch((error: unknown) => log.error('Radio early start failed', { guildId, error }));
+    }
     const typed = subcommandOptions(data.options).find(
       (option) => 'focused' in option && option.focused,
     );
