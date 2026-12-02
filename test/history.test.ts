@@ -398,7 +398,7 @@ describe('which channels it keeps', () => {
     expect(readsOf('2')).toBe(2);
   });
 
-  it('counts a message said in a channel as use, so a busy channel outlasts a quiet one', async () => {
+  it('treats a message said in a channel as activity, so a busy channel outlasts a quiet one', async () => {
     await askInChannels(1, 50);
     hear(message(1500, { channelId: '1' }));
     await ask(2001, '51');

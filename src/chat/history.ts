@@ -6,7 +6,7 @@ import {
 } from 'discord-api-types/v10';
 import { compareSnowflakes, linkExpired } from '../discord.ts';
 
-const CACHED_CHANNELS = 50;
+const KEPT_CHANNELS = 50;
 const MESSAGES_PER_CHANNEL = 100;
 const WINDOW = 50;
 const WINDOW_LIMIT = 70;
@@ -39,10 +39,10 @@ export class Histories {
   }
 
   async of(trigger: APIMessage, signal?: AbortSignal): Promise<APIMessage[]> {
-    const history = this.window(trigger, await this.load(trigger, signal));
+    const history = this.anchorWindow(trigger, await this.load(trigger, signal));
     if (!history.some(hasExpiredLink)) return history;
     this.channels.delete(trigger.channel_id);
-    return this.window(trigger, await this.load(trigger, signal));
+    return this.anchorWindow(trigger, await this.load(trigger, signal));
   }
 
   record(reply: APIMessage) {
@@ -68,10 +68,10 @@ export class Histories {
     this.channels.clear();
   }
 
-  private window(trigger: APIMessage, messages: APIMessage[]) {
-    const earlier = messages.filter((said) => compareSnowflakes(said.id, trigger.id) < 0);
+  private anchorWindow(trigger: APIMessage, messages: APIMessage[]) {
+    const earlier = messages.filter((message) => compareSnowflakes(message.id, trigger.id) < 0);
     const channel = this.channels.get(trigger.channel_id);
-    const anchorIndex = earlier.findIndex((said) => said.id === channel?.anchorId);
+    const anchorIndex = earlier.findIndex((message) => message.id === channel?.anchorId);
     const anchorHolds = anchorIndex !== -1 && earlier.length - anchorIndex + 1 <= WINDOW_LIMIT;
     const start = anchorHolds ? anchorIndex : Math.max(0, earlier.length + 1 - WINDOW);
     if (channel) channel.anchorId = earlier[start]?.id;
@@ -96,7 +96,7 @@ export class Histories {
 
   private evictSettled() {
     const settled = [...this.channels.values()].filter((channel) => !channel.hydrating);
-    for (const channel of settled.slice(0, Math.max(0, settled.length - CACHED_CHANNELS))) {
+    for (const channel of settled.slice(0, Math.max(0, settled.length - KEPT_CHANNELS))) {
       this.channels.delete(channel.id);
     }
   }
