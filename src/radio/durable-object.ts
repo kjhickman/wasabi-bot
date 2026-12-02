@@ -220,18 +220,16 @@ export class Radio extends DurableObject<Env> {
   }
 
   private watch() {
-    return tracing.enterSpan('radio.watch', () => this.monitor());
-  }
-
-  private async monitor() {
-    const container = this.ctx.container!;
-    await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-    this.ctx.waitUntil(
-      container.monitor().then(
-        () => this.containerExited('exited'),
-        (error: unknown) => this.containerExited(error),
-      ),
-    );
+    return tracing.enterSpan('radio.watch', async () => {
+      const container = this.ctx.container!;
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      this.ctx.waitUntil(
+        container.monitor().then(
+          () => this.containerExited('exited'),
+          (error: unknown) => this.containerExited(error),
+        ),
+      );
+    });
   }
 
   private async containerExited(reason: unknown) {
@@ -245,18 +243,16 @@ export class Radio extends DurableObject<Env> {
   }
 
   private request(path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS) {
-    return tracing.enterSpan(`container ${path}`, () => this.send(path, body, timeoutMs));
-  }
-
-  private send(path: string, body: unknown, timeoutMs: number) {
-    return this.ctx.container!.getTcpPort(PORT).fetch(`http://container${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      ...(body !== undefined && {
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+    return tracing.enterSpan(`container ${path}`, () =>
+      this.ctx.container!.getTcpPort(PORT).fetch(`http://container${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        ...(body !== undefined && {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
       }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    );
   }
 
   private get playing() {
