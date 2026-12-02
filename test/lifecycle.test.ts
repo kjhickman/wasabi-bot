@@ -451,6 +451,19 @@ describe('Gateway Lifecycle', () => {
       expect(g.lifecycle.status().connected).toBe(true);
     });
 
+    it('still arms an alarm when a tick fails', async () => {
+      const { lifecycle, storage } = await connectedGateway();
+      await vi.advanceTimersByTimeAsync(30 * SECOND);
+      await storage.deleteAlarm();
+      vi.spyOn(storage.kv, 'put').mockImplementation(() => {
+        throw new Error('storage unavailable');
+      });
+
+      await expect(lifecycle.tick()).rejects.toThrow('storage unavailable');
+
+      expect(await storage.getAlarm()).toBe(NOW + 60 * SECOND);
+    });
+
     it('leaves a pending alarm in place on a scheduled check', async () => {
       const { lifecycle, storage } = await connectedGateway();
       await vi.advanceTimersByTimeAsync(10 * SECOND);
