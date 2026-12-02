@@ -23,7 +23,7 @@ import {
   type Session,
 } from './connection.ts';
 import { ChannelCache } from './channel-cache.ts';
-import { asksBot, type BotRequest } from './events.ts';
+import { asksBot, type AsksBotEvent } from './events.ts';
 import { handleInteraction } from './interactions.ts';
 import { gateway } from './stub.ts';
 import { applyVoiceEvent, countListeners } from './voice-states.ts';
@@ -116,7 +116,7 @@ export class DiscordGateway extends DurableObject<Env> {
     return countListeners(this.ctx.storage.sql, guildId, channelId, botId);
   }
 
-  async dispatch(packet: BotRequest, bot: APIUser) {
+  async dispatch(packet: AsksBotEvent, bot: APIUser) {
     const { sql } = this.ctx.storage;
     if (!claim(sql, packet.d.id)) return;
     const usage = createUsage(sql, this.openai);

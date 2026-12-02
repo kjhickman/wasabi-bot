@@ -7,7 +7,7 @@ import type { Radio } from '../radio/durable-object.ts';
 
 type VoiceState = Pick<GatewayVoiceState, 'user_id' | 'channel_id'>;
 
-export interface VoiceStates {
+interface VoiceEventOptions {
   sql: SqlStorage;
   botId: string;
   radio: DurableObjectNamespace<Radio>;
@@ -21,7 +21,7 @@ export function migrateVoiceStates(sql: SqlStorage) {
 
 export async function applyVoiceEvent(
   packet: GatewayDispatchPayload,
-  { sql, botId, radio }: VoiceStates,
+  { sql, botId, radio }: VoiceEventOptions,
 ) {
   switch (packet.t) {
     case GatewayDispatchEvents.Ready:

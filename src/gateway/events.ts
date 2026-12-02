@@ -7,9 +7,9 @@ import {
 } from 'discord-api-types/v10';
 import { addressesBot } from '../chat/index.ts';
 
-export type BotRequest = GatewayInteractionCreateDispatch | GatewayMessageCreateDispatch;
+export type AsksBotEvent = GatewayInteractionCreateDispatch | GatewayMessageCreateDispatch;
 
-export function asksBot(packet: GatewayDispatchPayload, bot: APIUser): packet is BotRequest {
+export function asksBot(packet: GatewayDispatchPayload, bot: APIUser): packet is AsksBotEvent {
   return (
     packet.t === GatewayDispatchEvents.InteractionCreate ||
     (packet.t === GatewayDispatchEvents.MessageCreate && addressesBot(packet.d, bot))
