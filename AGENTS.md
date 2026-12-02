@@ -24,6 +24,7 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` to run Dev 
 - `lint/`: the `wasabi/no-comments` lint rule
 - `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI), `staging.sh` (start, stop or check Staging's Gateway) and `worktree.sh` (make a worktree for new work)
 - `test/`: Vitest tests and fixtures. When writing tests, read `CODING_STANDARDS.md` for the fakes to use and what to assert.
+- `.github/workflows/agent-*.yml` and `.sandcastle/agent-workflows/`: the software factory, which explores, builds and reviews issues on GitHub Actions. See `docs/factory.md` for its tasks, labels and guardrails, and how to read a past run.
 
 ## Investigating issues
 
