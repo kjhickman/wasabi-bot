@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { Env } from '../src/env.ts';
 import { Radio, RadioCallback } from '../src/radio/durable-object.ts';
+import { spans } from './fixtures/cloudflare-workers.ts';
 
 vi.mock('cloudflare:workers', async (importOriginal) => {
   class Base {
@@ -101,6 +102,7 @@ beforeEach(() => {
   kv = new Map();
   alarm = null;
   pending = [];
+  spans.length = 0;
   gatewayStub.updateVoiceState.mockReset().mockResolvedValue(true);
   gatewayStub.listeners.mockReset().mockResolvedValue(1);
   gatewayStub.status.mockReset().mockResolvedValue({ started: true });
@@ -135,6 +137,42 @@ describe('Radio', () => {
       { path: '/play', body: { guildId: '300', channelId: '400', url: STATION.url } },
     ]);
     expect(alarm).toBe(Date.now() + 30_000);
+  });
+
+  it('traces each step of the boot, each container request, and the destroy', async () => {
+    let probes = 0;
+    container.replies['/status'] = () =>
+      ++probes < 3 ? new Response(null, { status: 503 }) : Response.json({ active: true });
+
+    const starting = radio.play('300', '400', STATION);
+    await vi.runAllTimersAsync();
+    await starting;
+    await radio.stop();
+
+    expect(spans.map((span) => span.name)).toEqual([
+      'radio.boot',
+      'container.interceptOutboundHttp',
+      'container.start',
+      'radio.watch',
+      'container.health',
+      'container /status',
+      'container /status',
+      'container /status',
+      'container /play',
+      'container.destroy',
+    ]);
+    expect(spans.find((span) => span.name === 'container.health')?.attributes).toEqual({
+      attempts: 3,
+    });
+  });
+
+  it('traces the voice events it passes to the container', async () => {
+    await radio.play('300', '400', STATION);
+    spans.length = 0;
+
+    await radio.voiceEvent({ t: 'VOICE_SERVER_UPDATE', d: { guild_id: '300' } } as never);
+
+    expect(spans.map((span) => span.name)).toEqual(['container /voice']);
   });
 
   it('starts one container for plays that arrive together', async () => {

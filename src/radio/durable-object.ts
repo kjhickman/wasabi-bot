@@ -168,20 +168,30 @@ export class Radio extends DurableObject<Env> {
     const image = container.images['radio'];
     if (!image) throw new Error('Radio container image is not configured.');
     this.intentionalStop = false;
-    await container.interceptOutboundHttp(
-      CALLBACK_HOST,
-      this.ctx.exports.RadioCallback({ props: { guildId } }),
+    await tracing.enterSpan('container.interceptOutboundHttp', () =>
+      container.interceptOutboundHttp(
+        CALLBACK_HOST,
+        this.ctx.exports.RadioCallback({ props: { guildId } }),
+      ),
     );
-    container.start({ image, instance: 'standard-1', enableInternet: true });
+    tracing.enterSpan('container.start', () =>
+      container.start({ image, instance: 'standard-1', enableInternet: true }),
+    );
     await this.watch();
+    await tracing.enterSpan('container.health', (span) => this.awaitHealthy(span));
+  }
+
+  private async awaitHealthy(span: Span) {
+    const container = this.ctx.container!;
     const deadline = Date.now() + START_TIMEOUT_MS;
     let pollMs = STATUS_POLL_START_MS;
-    while (
-      !(await this.request('/status').then(
+    for (let attempts = 1; ; attempts++) {
+      span.setAttribute('attempts', attempts);
+      const healthy = await this.request('/status').then(
         (response) => response.ok,
         () => false,
-      ))
-    ) {
+      );
+      if (healthy) return;
       if (!container.running || Date.now() > deadline) {
         throw new Error('The container did not become healthy.');
       }
@@ -194,9 +204,11 @@ export class Radio extends DurableObject<Env> {
     this.intentionalStop = true;
     const container = this.ctx.container!;
     if (!container.running) return this.destroying ?? Promise.resolve();
-    this.destroying ??= container.destroy().finally(() => {
-      this.destroying = undefined;
-    });
+    this.destroying ??= tracing
+      .enterSpan('container.destroy', () => container.destroy())
+      .finally(() => {
+        this.destroying = undefined;
+      });
     return this.destroying;
   }
 
@@ -207,7 +219,11 @@ export class Radio extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
   }
 
-  private async watch() {
+  private watch() {
+    return tracing.enterSpan('radio.watch', () => this.monitor());
+  }
+
+  private async monitor() {
     const container = this.ctx.container!;
     await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
     this.ctx.waitUntil(
@@ -229,6 +245,10 @@ export class Radio extends DurableObject<Env> {
   }
 
   private request(path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS) {
+    return tracing.enterSpan(`container ${path}`, () => this.send(path, body, timeoutMs));
+  }
+
+  private send(path: string, body: unknown, timeoutMs: number) {
     return this.ctx.container!.getTcpPort(PORT).fetch(`http://container${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       ...(body !== undefined && {
