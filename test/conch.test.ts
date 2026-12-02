@@ -104,6 +104,17 @@ describe('/conch', () => {
     });
   });
 
+  it.each([
+    ['- Is it?', '\\- Is it?'],
+    ['-# Is it?', '\\-\\# Is it?'],
+    ['1. Is it?', '1\\. Is it?'],
+  ])(
+    'escapes a question starting %s so it never renders as a list or subtext',
+    async (asked, shown) => {
+      expect(await ask([questionOption(asked)])).toEqual({ content: `> ${shown}\nYes` });
+    },
+  );
+
   it('echoes a question of exactly 200 characters uncut', async () => {
     const exact = 'a'.repeat(200);
 

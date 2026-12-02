@@ -108,7 +108,7 @@ export function stringOption(data: APIChatInputApplicationCommandInteractionData
 }
 
 export function escapeMarkdown(text: string) {
-  return text.replace(/[\\*_~`|>#[]/g, '\\$&');
+  return text.replace(/[\\*_~`|>#[-]/g, '\\$&').replace(/^(\d+)\./, '$1\\.');
 }
 
 export function attachmentOption(
