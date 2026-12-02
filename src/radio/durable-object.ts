@@ -20,6 +20,7 @@ const REQUEST_TIMEOUT_MS = 5_000;
 const PLAY_TIMEOUT_MS = 60_000;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1_000;
 const MAX_PLAY_MS = 12 * 60 * 60 * 1_000;
+const UNKNOWN_LISTENERS_MS = 5 * 60 * 1_000;
 const START_FAILED = "The radio couldn't start. Try again in a minute.";
 const PLAY_FAILED = "The radio couldn't play that station.";
 
@@ -32,6 +33,7 @@ interface Playing {
   guildId: string;
   channelId: string;
   startedAt: number;
+  listenersUnknownSince?: number | undefined;
 }
 
 async function leaveVoice(env: Env, guildId: string) {
@@ -122,10 +124,18 @@ export class Radio extends DurableObject<Env> {
     );
     const listeners = await gateway(this.env).listeners(playing.guildId, playing.channelId);
     const now = Date.now();
-    if (!status?.active || listeners === 0 || now - playing.startedAt >= MAX_PLAY_MS) {
+    const listenersUnknownSince =
+      listeners === null ? (playing.listenersUnknownSince ?? now) : undefined;
+    if (
+      !status?.active ||
+      listeners === 0 ||
+      now - playing.startedAt >= MAX_PLAY_MS ||
+      (listenersUnknownSince !== undefined && now - listenersUnknownSince >= UNKNOWN_LISTENERS_MS)
+    ) {
       await this.stop();
       return;
     }
+    this.save({ ...playing, listenersUnknownSince });
     await this.ctx.storage.setAlarm(now + WATCHDOG_MS);
   }
 

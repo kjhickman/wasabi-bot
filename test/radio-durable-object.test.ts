@@ -310,6 +310,39 @@ describe('Radio', () => {
       expect(alarm).toBe(Date.now() + 30_000);
     });
 
+    it('leaves once the Gateway has not known who listens for 5 minutes', async () => {
+      gatewayStub.listeners.mockResolvedValue(null);
+      for (let check = 0; check < 10; check++) {
+        vi.advanceTimersByTime(30_000);
+        await radio.alarm();
+        expect(container.running).toBe(true);
+      }
+
+      vi.advanceTimersByTime(30_000);
+      await radio.alarm();
+
+      expect(container.running).toBe(false);
+      expect(gatewayStub.updateVoiceState).toHaveBeenCalledExactlyOnceWith(LEAVE);
+    });
+
+    it('starts the 5 minutes again once the Gateway knows who listens', async () => {
+      gatewayStub.listeners.mockResolvedValue(null);
+      for (let check = 0; check < 9; check++) {
+        vi.advanceTimersByTime(30_000);
+        await radio.alarm();
+      }
+      gatewayStub.listeners.mockResolvedValueOnce(1);
+      vi.advanceTimersByTime(30_000);
+      await radio.alarm();
+
+      for (let check = 0; check < 10; check++) {
+        vi.advanceTimersByTime(30_000);
+        await radio.alarm();
+      }
+
+      expect(container.running).toBe(true);
+    });
+
     it('leaves as soon as it finds nobody listening', async () => {
       gatewayStub.listeners.mockResolvedValue(0);
 
