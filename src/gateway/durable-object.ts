@@ -108,7 +108,7 @@ export class DiscordGateway extends DurableObject<Env> {
   }
 
   listeners(guildId: string, channelId: string) {
-    return this.events.listeners(guildId, channelId, this.lifecycle.session?.user.id ?? '');
+    return this.events.listeners(guildId, channelId, this.lifecycle.session?.user.id);
   }
 
   dispatch(packet: AsksBotEvent, bot: APIUser) {

@@ -300,6 +300,17 @@ describe('Radio', () => {
       expect(alarm).toBe(Date.now() + 30_000);
     });
 
+    it('keeps playing while the Gateway does not know who listens', async () => {
+      gatewayStub.listeners.mockResolvedValue(null);
+      vi.advanceTimersByTime(30_000);
+
+      await radio.alarm();
+
+      expect(container.running).toBe(true);
+      expect(gatewayStub.updateVoiceState).not.toHaveBeenCalled();
+      expect(alarm).toBe(Date.now() + 30_000);
+    });
+
     it('leaves as soon as it finds nobody listening', async () => {
       gatewayStub.listeners.mockResolvedValue(0);
 

@@ -30,7 +30,7 @@ interface EventsOptions {
 export interface Events {
   receive(packet: GatewayDispatchPayload, bot: APIUser): Promise<void>;
   answer(packet: AsksBotEvent, bot: APIUser): Promise<void>;
-  listeners(guildId: string, channelId: string, botId: string): number;
+  listeners(guildId: string, channelId: string, botId: string | undefined): number | null;
   disconnected(): void;
 }
 
