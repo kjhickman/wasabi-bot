@@ -67,7 +67,7 @@ describe('withUse', () => {
     expect(work).not.toHaveBeenCalled();
   });
 
-  it('counts requests separately from images, with double the limits', async () => {
+  it('counts text Uses separately from image Uses, with double the limits', async () => {
     await useUp(sql, 'image', 'kyle', 50, time);
     await useUp(sql, 'text', 'kyle', 100, time);
 
