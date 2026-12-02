@@ -256,6 +256,27 @@ describe('Radio', () => {
     expect(container.start).toHaveBeenCalledTimes(2);
   });
 
+  it('boots afresh for a play that arrives while a failed early start is being destroyed', async () => {
+    container.replies['/status'] = () => new Response(null, { status: 503 });
+    const destroyed = Promise.withResolvers<void>();
+    container.destroy.mockImplementationOnce(async () => {
+      await destroyed.promise;
+      container.crash(KILLED);
+    });
+    const starting = radio.startEarly('300');
+    await vi.runAllTimersAsync();
+    expect(container.destroy).toHaveBeenCalledOnce();
+
+    container.replies['/status'] = () => Response.json({ active: true });
+    const playing = radio.play('300', '400', STATION);
+    destroyed.resolve();
+    await starting;
+
+    expect(await playing).toBeUndefined();
+    expect(container.start).toHaveBeenCalledTimes(2);
+    expect(container.running).toBe(true);
+  });
+
   it('lets a container started early stop on its own without leaving voice', async () => {
     await radio.startEarly('300');
 

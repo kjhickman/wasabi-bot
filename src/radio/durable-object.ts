@@ -50,6 +50,7 @@ async function leaveVoice(env: Env, guildId: string) {
 
 export class Radio extends DurableObject<Env> {
   private booting: Promise<void> | undefined;
+  private destroying: Promise<void> | undefined;
   private intentionalStop = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -157,6 +158,7 @@ export class Radio extends DurableObject<Env> {
   }
 
   private async startContainer(guildId: string) {
+    await this.destroying;
     if (this.ctx.container!.running) return;
     await tracing.enterSpan('radio.boot', () => this.launch(guildId));
   }
@@ -188,10 +190,14 @@ export class Radio extends DurableObject<Env> {
     }
   }
 
-  private async destroyContainer() {
+  private destroyContainer() {
     this.intentionalStop = true;
     const container = this.ctx.container!;
-    if (container.running) await container.destroy();
+    if (!container.running) return this.destroying ?? Promise.resolve();
+    this.destroying ??= container.destroy().finally(() => {
+      this.destroying = undefined;
+    });
+    return this.destroying;
   }
 
   private async shutDown(guildId: string | undefined) {
