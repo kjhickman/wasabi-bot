@@ -10,20 +10,17 @@ import {
 import { createChatTools, type ToolContext } from './tools.ts';
 import {
   discordFetch,
-  linkExpired,
   MAX_MESSAGE_LENGTH,
   messageRequest,
   responseDetails,
   snowflakeTime,
 } from '../discord.ts';
 import type { Runner } from '../commands/runner.ts';
-import type { ChannelCache } from '../gateway/channel-cache.ts';
 import { log, preview } from '../log.ts';
 import type { ResponseInputItem, Tool } from '../openai.ts';
 import type { Usage } from '../usage.ts';
-import { promptWindow } from './window.ts';
+import type { Histories } from './history.ts';
 
-const HISTORY_LIMIT = 100;
 const MAX_TOOL_ROUNDS = 3;
 const COMMAND_TIMEOUT_MS = 120_000;
 const REPLY_TIMEOUT_MS = 180_000;
@@ -42,7 +39,7 @@ export interface ChatOptions {
   token: string;
   usage: Usage;
   runner: Runner;
-  channelCache: ChannelCache;
+  histories: Histories;
   signal?: AbortSignal;
 }
 
@@ -69,7 +66,7 @@ async function reply(
     token,
     usage,
     runner,
-    channelCache,
+    histories,
     signal = AbortSignal.timeout(REPLY_TIMEOUT_MS),
   }: ChatOptions,
   span: Span,
@@ -82,7 +79,6 @@ async function reply(
     userId: message.author.id,
   };
   span.setAttributes({ ...context, dm, ageMs: Date.now() - snowflakeTime(message.id) });
-  const messagesRoute = Routes.channelMessages(message.channel_id);
   const typing = typingIndicator(() =>
     discordFetch(Routes.channelTyping(message.channel_id), { method: 'POST', token }).catch(
       () => undefined,
@@ -96,7 +92,7 @@ async function reply(
       flags: MessageFlags.SuppressEmbeds,
     } satisfies RESTPostAPIChannelMessageJSONBody;
     await typing.settle();
-    const sent = await discordFetch(messagesRoute, {
+    const sent = await discordFetch(Routes.channelMessages(message.channel_id), {
       method: 'POST',
       ...messageRequest(body, files),
       token,
@@ -105,7 +101,7 @@ async function reply(
       log.error('Discord refused the chat reply', { ...context, ...(await responseDetails(sent)) });
       return false;
     }
-    channelCache.record(await sent.json<APIMessage>());
+    histories.record(await sent.json<APIMessage>());
     return true;
   };
 
@@ -120,37 +116,10 @@ async function reply(
 
   const compose = async () => {
     typing.start();
-    const fetchRecent = async () => {
-      const response = await discordFetch(`${messagesRoute}?limit=${HISTORY_LIMIT}`, {
-        signal,
-        token,
-      });
-      if (!response.ok) {
-        log.warn('Chat history unavailable', { ...context, ...(await responseDetails(response)) });
-        return undefined;
-      }
-      return response.json<APIMessage[]>();
-    };
-    const recentHistory = async () => {
-      const cached = await channelCache.load(message.channel_id, message, fetchRecent);
-      const { history, anchorId } = promptWindow(
-        cached,
-        message,
-        channelCache.anchorIdOf(message.channel_id),
-      );
-      channelCache.setAnchorId(message.channel_id, anchorId);
-      return history;
-    };
-    let history = await recentHistory();
-    const own = firstImage([message, message.referenced_message]);
-    let image = own ?? firstImage(history.toReversed());
-    if (!own && image && linkExpired(image.url)) {
-      channelCache.forget(message.channel_id);
-      history = await recentHistory();
-      image = firstImage(history.toReversed());
-    }
-    span.setAttributes({ history: history.length, image: image !== undefined });
-    return generate([...history, message], {
+    const history = await histories.of(message, signal);
+    const image = firstImage([message, message.referenced_message, ...history.toReversed()]);
+    span.setAttributes({ history: history.length - 1, image: image !== undefined });
+    return generate(history, {
       bot,
       dm,
       channelId: message.channel_id,

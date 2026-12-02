@@ -7,10 +7,11 @@ import {
   type RESTGetAPIGatewayBotResult,
   type RESTGetCurrentApplicationResult,
 } from 'discord-api-types/v10';
+import { Histories } from '../chat/history.ts';
 import { replyToMessage } from '../chat/index.ts';
 import { commands, messageCommands } from '../commands/index.ts';
 import { createRunner } from '../commands/runner.ts';
-import { discordFetch } from '../discord.ts';
+import { discordFetch, messageReader } from '../discord.ts';
 import { commandEnv, type CommandEnv, type Env } from '../env.ts';
 import { log } from '../log.ts';
 import { createOpenAI, type OpenAIClient } from '../openai.ts';
@@ -22,7 +23,6 @@ import {
   RESUMABLE_CLOSE_CODE,
   type Session,
 } from './connection.ts';
-import { ChannelCache } from './channel-cache.ts';
 import { asksBot, type AsksBotEvent } from './events.ts';
 import { handleInteraction } from './interactions.ts';
 import { gateway } from './stub.ts';
@@ -60,12 +60,13 @@ export class DiscordGateway extends DurableObject<Env> {
   private lastEvent: string | null = null;
   private commandsError: string | null = null;
   private readonly openai: OpenAIClient | undefined;
-  private readonly channelCache = new ChannelCache();
+  private readonly histories: Histories;
   private readonly commandsEnv: CommandEnv;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.openai = createOpenAI(env);
+    this.histories = new Histories(messageReader(env.DISCORD_BOT_TOKEN ?? ''));
     this.commandsEnv = commandEnv(env, ctx.storage.sql);
     this.lifecycle = ctx.storage.kv.get<Lifecycle>('lifecycle') ?? {
       started: env.GATEWAY_MODE === 'prod',
@@ -126,7 +127,7 @@ export class DiscordGateway extends DurableObject<Env> {
       return;
     }
     const token = this.env.DISCORD_BOT_TOKEN ?? '';
-    await replyToMessage(packet.d, { bot, token, usage, runner, channelCache: this.channelCache });
+    await replyToMessage(packet.d, { bot, token, usage, runner, histories: this.histories });
   }
 
   async ensureConnected() {
@@ -198,7 +199,7 @@ export class DiscordGateway extends DurableObject<Env> {
     this.connecting = undefined;
     this.connection?.close(closeCode);
     this.connection = undefined;
-    this.channelCache.clear();
+    this.histories.disconnected();
   }
 
   private retry() {
@@ -318,7 +319,7 @@ export class DiscordGateway extends DurableObject<Env> {
         }
         if (!session) return;
         const { user } = session;
-        this.channelCache.apply(packet);
+        this.histories.apply(packet);
         this.ctx.waitUntil(
           applyVoiceEvent(packet, {
             sql: this.ctx.storage.sql,

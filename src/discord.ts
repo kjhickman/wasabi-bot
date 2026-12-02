@@ -1,14 +1,17 @@
 import {
   ApplicationCommandOptionType,
   RouteBases,
+  Routes,
   type APIAttachment,
   type APIChatInputApplicationCommandInteractionData,
   type APIInteractionResponse,
   type APIInteractionResponseChannelMessageWithSource,
+  type APIMessage,
   type RESTAPIAttachment,
   type RESTPatchAPIWebhookWithTokenMessageJSONBody,
   type RESTPostAPIChannelMessageJSONBody,
 } from 'discord-api-types/v10';
+import { log } from './log.ts';
 
 export const MAX_MESSAGE_LENGTH = 2_000;
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -26,6 +29,20 @@ export function discordFetch(
 export async function responseDetails(response: Response) {
   const body = await response.text().catch(() => '');
   return { status: response.status, body: body.slice(0, 500) };
+}
+
+export function messageReader(token: string) {
+  return async (channelId: string, limit: number, signal?: AbortSignal) => {
+    const response = await discordFetch(`${Routes.channelMessages(channelId)}?limit=${limit}`, {
+      signal: signal ?? null,
+      token,
+    });
+    if (!response.ok) {
+      log.warn('Chat history unavailable', { channelId, ...(await responseDetails(response)) });
+      return undefined;
+    }
+    return response.json<APIMessage[]>();
+  };
 }
 
 type MessageBody = RESTPostAPIChannelMessageJSONBody | RESTPatchAPIWebhookWithTokenMessageJSONBody;

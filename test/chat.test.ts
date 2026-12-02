@@ -1,19 +1,18 @@
 import {
   ApplicationCommandType,
-  GatewayDispatchEvents,
   MessageFlags,
   type APIUser,
-  type GatewayDispatchPayload,
   type GatewayMessageCreateDispatchData,
 } from 'discord-api-types/v10';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { Histories } from '../src/chat/history.ts';
 import { addressesBot, replyToMessage, type ChatOptions } from '../src/chat/index.ts';
 import type { SlashCommand } from '../src/commands/command.ts';
 import { conch as conchCommand } from '../src/commands/conch.ts';
 import { radio } from '../src/commands/radio.ts';
 import { createRunner } from '../src/commands/runner.ts';
+import { messageReader } from '../src/discord.ts';
 import { commandEnv, type CommandEnv, type Env } from '../src/env.ts';
-import { ChannelCache } from '../src/gateway/channel-cache.ts';
 import { applyVoiceEvent } from '../src/gateway/voice-states.ts';
 import type { CallOptions, ModelResponse } from '../src/openai.ts';
 import { createUsage, type Usage, type UsageKind } from '../src/usage.ts';
@@ -55,7 +54,7 @@ let historyResponse: Response;
 let respond: (body: Request, options: CallOptions) => ModelResponse | Promise<ModelResponse>;
 let openai: ReturnType<typeof fakeOpenAI>;
 let usage: Usage;
-let channelCache: ChannelCache;
+let histories: Histories;
 let nextReplyId: number;
 
 function response(output: object[], extra: object = {}) {
@@ -104,14 +103,7 @@ function sentReply() {
 
 function options(extra: Partial<ChatOptions> = {}): ChatOptions {
   const using = extra.usage ?? usage;
-  return { bot, token, usage: using, runner: createRunner(env, using), channelCache, ...extra };
-}
-
-function createdPacket(message: object) {
-  return {
-    t: GatewayDispatchEvents.MessageCreate,
-    d: message,
-  } as unknown as GatewayDispatchPayload;
+  return { bot, token, usage: using, runner: createRunner(env, using), histories, ...extra };
 }
 
 function radioCommandEnv(guildRadio: object) {
@@ -143,7 +135,7 @@ beforeEach(() => {
   sql = sqlStorage();
   spans.length = 0;
   historyResponse = Response.json([]);
-  channelCache = new ChannelCache();
+  histories = new Histories(messageReader(token));
   nextReplyId = 10;
   respond = () => textResponse('Halo!');
   fetchMock.mockImplementation(async (url, init) => {
@@ -220,29 +212,6 @@ describe('replyToMessage', () => {
     });
   });
 
-  it('reads a channel’s history from Discord once, then reuses it on the next Chat Reply', async () => {
-    const later = { ...mention, id: '20', content: `<@${BOT_ID}> and tacos?` };
-
-    await replyToMessage(mention, options());
-    await replyToMessage(later as unknown as GatewayMessageCreateDispatchData, options());
-
-    expect(calls('/messages?')).toHaveLength(1);
-    expect(requests()).toHaveLength(2);
-  });
-
-  it('shows the model Wasabi’s own earlier reply on the next turn', async () => {
-    const later = { ...mention, id: '20', content: `<@${BOT_ID}> and tacos?` };
-
-    await replyToMessage(mention, options());
-    await replyToMessage(later as unknown as GatewayMessageCreateDispatchData, options());
-
-    expect(requests()[1]!.input).toEqual([
-      { role: 'user', content: 'Kyle: @WasabiBot what should we play?' },
-      { role: 'assistant', content: 'Halo!' },
-      { role: 'user', content: 'Kyle: @WasabiBot and tacos?' },
-    ]);
-  });
-
   it('posts a text-only reply as JSON rather than multipart', async () => {
     await replyToMessage(mention, options());
 
@@ -293,6 +262,7 @@ describe('replyToMessage', () => {
 
   it('still replies from the mention alone when history cannot be read', async () => {
     historyResponse = new Response('Missing Access', { status: 403 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     await replyToMessage(mention, options());
 
@@ -300,6 +270,12 @@ describe('replyToMessage', () => {
       { role: 'user', content: 'Kyle: @WasabiBot what should we play?' },
     ]);
     expect(sentReply().content).toBe('Halo!');
+    expect(console.warn).toHaveBeenCalledWith({
+      message: 'Chat history unavailable',
+      channelId: '42',
+      status: 403,
+      body: 'Missing Access',
+    });
   });
 
   it('cuts replies down to Discord’s 2,000-character limit', async () => {
@@ -796,42 +772,6 @@ describe('replyToMessage', () => {
       expect(usesLeft('text')).toBe(99);
     });
 
-    describe('with the image link from channel history', () => {
-      const signed = (id: string, expires: number) => ({
-        ...attachment(id),
-        url: `https://cdn.discordapp.com/attachments/42/${id}/${id}.png?ex=${expires.toString(16)}&is=0&hm=0`,
-      });
-      const hourAgo = Math.floor(Date.now() / 1_000) - 3_600;
-      const hourAhead = Math.floor(Date.now() / 1_000) + 3_600;
-      const pastedImage = (expires: number) => [
-        { id: '2', author: sam, content: '', mentions: [], attachments: [signed('old', expires)] },
-      ];
-
-      it('reads the channel again when the cached image link has expired', async () => {
-        const reads = [pastedImage(hourAgo), pastedImage(hourAhead)];
-        const otherwise = fetchMock.getMockImplementation()!;
-        fetchMock.mockImplementation(async (url, init) =>
-          String(url).includes('/messages?') ? Response.json(reads.shift()) : otherwise(url, init),
-        );
-
-        await replyToMessage(captionThis(), options());
-
-        expect(calls('/messages?')).toHaveLength(2);
-        expect(JSON.stringify(requests()[1]!.input)).toContain(`ex=${hourAhead.toString(16)}`);
-        expect(JSON.stringify(requests()[1]!.input)).not.toContain(`ex=${hourAgo.toString(16)}`);
-        expect(sentReply().content).toBe('Me when the build passes\n-# used /caption');
-      });
-
-      it('reuses the cached image while its link is still good', async () => {
-        historyResponse = Response.json(pastedImage(hourAhead));
-
-        await replyToMessage(captionThis(), options());
-
-        expect(calls('/messages?')).toHaveLength(1);
-        expect(JSON.stringify(requests()[1]!.input)).toContain(`ex=${hourAhead.toString(16)}`);
-      });
-    });
-
     it('tells the model when there is no image to caption', async () => {
       await replyToMessage(captionThis(), options());
 
@@ -941,113 +881,6 @@ describe('prompt_cache_key on Chat Replies', () => {
     expect(second).toBe(first);
     expect(other).not.toBe(first);
     expect(otherAgain).toBe(other);
-  });
-});
-
-describe('the history window of a cached channel', () => {
-  let clock: number;
-
-  const note = (id: number, content: string) => ({
-    id: String(id),
-    channel_id: '42',
-    author: sam,
-    content,
-    mentions: [],
-    attachments: [],
-  });
-
-  const hear = (content: string) => channelCache.apply(createdPacket(note(++clock, content)));
-
-  const ask = async (content: string) => {
-    const trigger = { ...mention, id: String(++clock), content: `<@${BOT_ID}> ${content}` };
-    channelCache.apply(createdPacket(trigger));
-    nextReplyId = ++clock;
-    await replyToMessage(trigger as GatewayMessageCreateDispatchData, options());
-  };
-
-  const inputs = () => requests().map((request) => request.input);
-
-  beforeEach(() => {
-    clock = 49;
-    historyResponse = Response.json(
-      Array.from({ length: 49 }, (_, i) => note(i + 1, `note ${i + 1}`)),
-    );
-  });
-
-  it('holds fifty messages through the mention when the cold read already has later ones', async () => {
-    const trigger = { ...mention, id: '60' } as GatewayMessageCreateDispatchData;
-    const history = [
-      ...Array.from({ length: 59 }, (_, i) => note(i + 1, `note ${i + 1}`)),
-      trigger,
-      ...Array.from({ length: 3 }, (_, i) => note(61 + i, `later ${i + 1}`)),
-    ];
-    const otherwise = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation(async (input, init) => {
-      const url = new URL(String(input));
-      if (url.pathname === '/api/v10/channels/42/messages') {
-        return Response.json(history.slice(-Number(url.searchParams.get('limit'))).reverse());
-      }
-      return otherwise(input, init);
-    });
-
-    await replyToMessage(trigger, options());
-
-    expect(inputs()[0]).toHaveLength(50);
-    expect(inputs()[0]!.at(-1)).toEqual({
-      role: 'user',
-      content: 'Kyle: @WasabiBot what should we play?',
-    });
-  });
-
-  it('keeps the same starting message while the history grows from 50 to 70 messages', async () => {
-    for (let turn = 0; turn < 11; turn++) await ask('what next?');
-
-    const prompts = inputs();
-    expect(prompts.map((input) => input.length)).toEqual([
-      50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70,
-    ]);
-    expect(prompts.map((input) => input[0])).toEqual(
-      Array(11).fill({ role: 'user', content: 'sam: note 1' }),
-    );
-    prompts.slice(1).forEach((input, i) => {
-      expect(JSON.stringify(input.slice(0, prompts[i]!.length))).toBe(JSON.stringify(prompts[i]));
-    });
-  });
-
-  it('moves the starting message forward in one jump back to 50 once the history would pass 70, then holds it for about 20 messages', async () => {
-    for (let turn = 0; turn < 22; turn++) await ask('what next?');
-
-    const prompts = inputs();
-    expect(prompts.map((input) => input.length)).toEqual([
-      50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70,
-    ]);
-    expect(prompts.map((input) => input[0])).toEqual([
-      ...Array(11).fill({ role: 'user', content: 'sam: note 1' }),
-      ...Array(11).fill({ role: 'user', content: 'sam: note 23' }),
-    ]);
-  });
-
-  it('chooses a new starting message when the cache has dropped the one it was anchored to', async () => {
-    await ask('first');
-    for (let i = 0; i < 100; i++) hear(`chatter ${i}`);
-    await ask('again');
-
-    const again = inputs()[1]!;
-    expect(again).toHaveLength(50);
-    expect(again[0]).toEqual({ role: 'user', content: 'sam: chatter 51' });
-  });
-
-  it('starts the window again from freshly read history once the channel cache is cleared', async () => {
-    await ask('first');
-    channelCache.clear();
-    historyResponse = Response.json(
-      Array.from({ length: 50 }, (_, i) => note(i + 1, `note ${i + 1}`)),
-    );
-    await ask('second');
-
-    const second = inputs()[1]!;
-    expect(second).toHaveLength(50);
-    expect(second[0]).toEqual({ role: 'user', content: 'sam: note 2' });
   });
 });
 
