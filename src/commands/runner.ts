@@ -6,7 +6,6 @@ import {
 } from 'discord-api-types/v10';
 import type { CommandEnv } from '../env.ts';
 import { log, preview } from '../log.ts';
-import type { OpenAIClient } from '../openai.ts';
 import type { Usage, Use } from '../usage.ts';
 import {
   CommandError,
@@ -61,7 +60,6 @@ export interface Runner {
 }
 
 type Execute = (context: CommandContext) => CommandResult | Promise<CommandResult>;
-type Settle = () => 'counted' | 'refunded' | 'covered';
 
 const UNKNOWN: RunResult = { outcome: 'refused', refusal: 'unknown', reason: 'Unknown command.' };
 const timeoutError = () => new DOMException('Timed out', 'TimeoutError');
@@ -81,7 +79,7 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
     deferred: boolean,
     execute: Execute,
     options: RunOptions,
-    settle?: Settle,
+    use?: Use,
   ): Promise<RunResult> {
     const command = commandName(data);
     return tracing.enterSpan(command, async (span) => {
@@ -150,13 +148,8 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
         }
       } finally {
         clearTimeout(timer);
-        if (settle) {
-          try {
-            span.setAttribute('use', settle());
-          } catch (error) {
-            log.error('Settling a Use failed', { command, userId, guildId, error });
-          }
-        }
+        const settlement = use?.settle();
+        if (settlement) span.setAttribute('use', settlement);
       }
 
       if (deferral) {
@@ -196,24 +189,20 @@ export function createRunner(env: CommandEnv, usage: Usage, registry: CommandSet
           options,
         );
       }
-      const { cover } = caller;
-      let use: { openai: OpenAIClient; settle: Settle };
-      if (cover?.kind === command.kind) {
-        use = { openai: cover.openai, settle: () => 'covered' };
-      } else {
-        const hold = usage.hold(command.kind, caller.userId);
-        if (!hold.ok) {
-          return Promise.resolve({
-            outcome: 'refused',
-            refusal: hold.refusal,
-            reason: hold.reason,
-          });
-        }
-        use = hold.use;
-      }
-      const { openai, settle } = use;
-      const execute: Execute = (context) => command.execute(data, { ...context, openai });
-      return executeRun(data, caller, deferred, execute, options, settle);
+      return usage
+        .withUse(
+          command.kind,
+          caller.userId,
+          (use) => {
+            const execute: Execute = (context) =>
+              command.execute(data, { ...context, openai: use.openai });
+            return executeRun(data, caller, deferred, execute, options, use);
+          },
+          caller.cover,
+        )
+        .then((held) =>
+          held.ok ? held.value : { outcome: 'refused', refusal: held.refusal, reason: held.reason },
+        );
     },
 
     autocomplete(data, signal) {

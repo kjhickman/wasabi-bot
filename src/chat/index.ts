@@ -18,7 +18,7 @@ import {
 import type { Runner } from '../commands/runner.ts';
 import { log, preview } from '../log.ts';
 import type { ResponseInputItem, Tool } from '../openai.ts';
-import type { Usage } from '../usage.ts';
+import type { Usage, Use } from '../usage.ts';
 import type { Histories } from './history.ts';
 
 const MAX_TOOL_ROUNDS = 3;
@@ -106,15 +106,7 @@ async function reply(
   };
 
   const userId = message.author.id;
-  const hold = usage.hold('text', userId);
-  if (!hold.ok) {
-    span.setAttribute('outcome', hold.refusal);
-    await send(hold.reason);
-    return;
-  }
-  const { use } = hold;
-
-  const compose = async () => {
+  const compose = async (use: Use) => {
     typing.start();
     const history = await histories.of(message, signal);
     const image = firstImage([message, message.referenced_message, ...history.toReversed()]);
@@ -133,11 +125,21 @@ async function reply(
     });
   };
 
-  const composed = await compose().catch((error: unknown) => {
-    log.error('Chat reply failed', { ...context, error, input: preview(message.content) });
-    return undefined;
+  const held = await usage.withUse('text', userId, async (use) => {
+    const composed = await compose(use).catch((error: unknown) => {
+      log.error('Chat reply failed', { ...context, error, input: preview(message.content) });
+      return undefined;
+    });
+    const settlement = use.settle();
+    if (settlement) span.setAttribute('use', settlement);
+    return composed;
   });
-  span.setAttribute('use', use.settle());
+  if (!held.ok) {
+    span.setAttribute('outcome', held.refusal);
+    await send(held.reason);
+    return;
+  }
+  const composed = held.value;
   const sent = await send(composed?.content ?? FAILURE_REPLY, composed?.files);
   span.setAttribute('outcome', composed && sent ? 'ok' : 'error');
 }

@@ -20,6 +20,7 @@ import { spans } from './fixtures/cloudflare-workers.ts';
 import { payloadOf } from './fixtures/messages.ts';
 import { fakeOpenAI } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
+import { useUp } from './fixtures/usage.ts';
 
 const env = {} as CommandEnv;
 const NO_MENTIONS = { parse: [] };
@@ -242,7 +243,7 @@ describe('counting Uses for Slash Commands', () => {
 
 describe('refusing Slash Commands', () => {
   it('refuses privately over the User Limit without running the Command', async () => {
-    for (let i = 0; i < 100; i++) usage.hold('text', '200');
+    await useUp(sql, 'text', '200', 100);
 
     await handle(conch({ user: { id: '200' } }));
 
@@ -261,8 +262,8 @@ describe('refusing Slash Commands', () => {
   });
 
   it('refuses a deferred Command over the Shared Limit without "thinking" first', async () => {
-    for (let i = 0; i < 50; i++) usage.hold('image', '300');
-    for (let i = 0; i < 50; i++) usage.hold('image', '400');
+    await useUp(sql, 'image', '300', 50);
+    await useUp(sql, 'image', '400', 50);
 
     await handle(imagine('a frog'));
 
@@ -359,41 +360,6 @@ describe('running Slash Commands', () => {
     expect(callbacks()).toEqual([]);
     expect(span('/conch')).toEqual({ outcome: 'error', use: 'refunded' });
     expect(span('interaction /conch')).toMatchObject({ outcome: 'error' });
-  });
-
-  it('still replies, and logs it, when settling the Command’s Use fails', async () => {
-    const failing: Usage = {
-      hold: (kind) => ({
-        ok: true,
-        use: {
-          kind,
-          openai,
-          settle: () => {
-            throw new Error('SQLITE_FULL');
-          },
-        },
-      }),
-    };
-
-    await handle(conch({ guild_id: '300', member: { user: { id: '200' } } }), failing);
-
-    expect(callbacks()).toEqual([
-      {
-        type: InteractionResponseType.ChannelMessageWithSource,
-        data: { content: '> Is the sky blue?\nYes', allowed_mentions: NO_MENTIONS },
-      },
-    ]);
-    expect(console.error).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        message: 'Settling a Use failed',
-        command: '/conch',
-        userId: '200',
-        guildId: '300',
-        error: expect.objectContaining({ message: 'SQLITE_FULL' }),
-      }),
-    );
-    expect(span('/conch')).toEqual({ outcome: 'ok' });
-    expect(span('interaction /conch')).toMatchObject({ outcome: 'ok' });
   });
 
   it('starts a deferred Command without waiting for Discord to accept "thinking"', async () => {

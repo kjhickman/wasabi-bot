@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { claim, prune } from '../src/storage.ts';
-import { createUsage } from '../src/usage.ts';
-import { fakeOpenAI } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
+import { useUp, usesLeft } from './fixtures/usage.ts';
 
 const MINUTE = 60 * 1_000;
 const DAY = 24 * 60 * MINUTE;
@@ -19,16 +18,15 @@ describe('claim', () => {
 });
 
 describe('prune', () => {
-  it('prunes Uses too', () => {
+  it('prunes Uses too', async () => {
     const sql = sqlStorage();
     let clock = now - DAY;
-    const usage = createUsage(sql, fakeOpenAI(), () => clock);
-    for (let i = 0; i < 100; i++) usage.hold('text', 'kyle');
+    await useUp(sql, 'text', 'kyle', 100, () => clock);
 
     prune(sql, now);
 
     clock = now - 1;
-    expect(usage.hold('text', 'kyle')).toMatchObject({ ok: true });
+    expect(await usesLeft(sql, 'text', 'kyle', () => clock)).toBe(100);
   });
 
   it('forgets claims after 15 minutes', () => {

@@ -18,6 +18,7 @@ const env = {} as CommandEnv;
 const signal = new AbortController().signal;
 const replyFlag = { type: 'boolean', description: expect.any(String) };
 let context: ToolContext;
+let endChatReply: () => void;
 
 function command(extra: object): SlashCommand {
   return {
@@ -35,19 +36,25 @@ function commandToolsFor(list: readonly SlashCommand[]) {
   return createChatTools(list).tools.filter((tool) => tool.name !== 'radio_search');
 }
 
-function chatReply(): ToolContext {
+function chatReply() {
   const usage = createUsage(sqlStorage(), fakeOpenAI());
-  const hold = usage.hold('text', '200');
-  if (!hold.ok) throw new Error(hold.reason);
-  return { runner: createRunner(env, usage), use: hold.use, userId: '200', signal };
+  return new Promise<ToolContext>((resolve, reject) => {
+    usage
+      .withUse('text', '200', (use) => {
+        resolve({ runner: createRunner(env, usage), use, userId: '200', signal });
+        return new Promise<void>((end) => (endChatReply = end));
+      })
+      .then((held) => held.ok || reject(new Error(held.reason)), reject);
+  });
 }
 
-beforeEach(() => {
-  context = chatReply();
+beforeEach(async () => {
+  context = await chatReply();
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
+  endChatReply();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

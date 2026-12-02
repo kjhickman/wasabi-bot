@@ -20,6 +20,7 @@ import { spans } from './fixtures/cloudflare-workers.ts';
 import { payloadOf, postedReply } from './fixtures/messages.ts';
 import { fakeOpenAI, textResponse } from './fixtures/openai.ts';
 import { sqlStorage } from './fixtures/sql.ts';
+import { useUp, usesLeft as usesLeftFor } from './fixtures/usage.ts';
 
 const BOT_ID = '100';
 const token = 'bot-token';
@@ -122,9 +123,7 @@ function span(name: string) {
 }
 
 function usesLeft(kind: UsageKind, userId = kyle.id) {
-  let left = 0;
-  while (usage.hold(kind, userId).ok) left++;
-  return left;
+  return usesLeftFor(sql, kind, userId, () => now);
 }
 
 beforeEach(() => {
@@ -233,7 +232,7 @@ describe('replyToMessage', () => {
   });
 
   it('refuses over the User Limit without asking the model', async () => {
-    for (let i = 0; i < 100; i++) usage.hold('text', kyle.id);
+    await useUp(sql, 'text', kyle.id, 100, () => now);
 
     await replyToMessage(mention, options());
 
@@ -245,8 +244,8 @@ describe('replyToMessage', () => {
   });
 
   it('refuses over the Shared Limit without asking the model', async () => {
-    for (let i = 0; i < 100; i++) usage.hold('text', sam.id);
-    for (let i = 0; i < 100; i++) usage.hold('text', '400');
+    await useUp(sql, 'text', sam.id, 100, () => now);
+    await useUp(sql, 'text', '400', 100, () => now);
 
     await replyToMessage(mention, options());
 
@@ -720,7 +719,7 @@ describe('replyToMessage', () => {
       expect(sentReply().content).toBe('Me when the build passes\n-# used /caption');
       expect(new Headers(sentPost().headers).get('Content-Type')).toBe('application/json');
       expect(span('/caption')).toEqual({ outcome: 'ok', use: 'covered' });
-      expect(usesLeft('text')).toBe(99);
+      expect(await usesLeft('text')).toBe(99);
     });
 
     it('tells the model when there is no image to caption', async () => {
@@ -899,7 +898,7 @@ describe('Commands a Chat Reply runs', () => {
     expect(openai.calls.map((call) => call.operation)).toEqual(['respond', 'decide', 'respond']);
     expect(span('/conch')).toEqual({ outcome: 'ok', use: 'covered' });
     expect(chatSpan().attributes['use']).toBe('counted');
-    expect(usesLeft('text')).toBe(99);
+    expect(await usesLeft('text')).toBe(99);
   });
 
   it('holds a separate image Use for an image Command, which counts once it asks for the image', async () => {
@@ -916,8 +915,8 @@ describe('Commands a Chat Reply runs', () => {
       'respond',
     ]);
     expect(span('/imagine')).toEqual({ outcome: 'ok', use: 'counted' });
-    expect(usesLeft('image')).toBe(49);
-    expect(usesLeft('text')).toBe(99);
+    expect(await usesLeft('image')).toBe(49);
+    expect(await usesLeft('text')).toBe(99);
   });
 
   it('refunds the image Use when the image Command fails before asking for the image', async () => {
@@ -935,11 +934,11 @@ describe('Commands a Chat Reply runs', () => {
     });
     expect(openai.calls.map((call) => call.operation)).toEqual(['respond', 'respond']);
     expect(span('/edit')).toEqual({ outcome: 'command_error', use: 'refunded' });
-    expect(usesLeft('image')).toBe(50);
+    expect(await usesLeft('image')).toBe(50);
   });
 
   it('tells the model why, over the image limit, without asking for the image', async () => {
-    for (let i = 0; i < 50; i++) usage.hold('image', kyle.id);
+    await useUp(sql, 'image', kyle.id, 50, () => now);
     respond = (request) =>
       answered(request)
         ? textResponse('You are out of images')

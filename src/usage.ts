@@ -1,3 +1,4 @@
+import { log } from './log.ts';
 import { NOT_SET_UP, type CallOptions, type OpenAIClient } from './openai.ts';
 
 const USAGE_WINDOW_MS = 24 * 60 * 60 * 1_000;
@@ -8,18 +9,24 @@ const LIMITS = {
 
 export type UsageKind = keyof typeof LIMITS;
 
+export type Settlement = 'counted' | 'refunded' | 'covered';
+
 export interface Use {
   kind: UsageKind;
   openai: OpenAIClient;
-  settle(): 'counted' | 'refunded';
+  settle(): Settlement | undefined;
 }
 
-export type Hold =
-  | { ok: true; use: Use }
-  | { ok: false; refusal: 'not_set_up' | 'limited'; reason: string };
+export type Refusal = { ok: false; refusal: 'not_set_up' | 'limited'; reason: string };
+export type Held<T> = { ok: true; value: T } | Refusal;
 
 export interface Usage {
-  hold(kind: UsageKind, userId: string): Hold;
+  withUse<T>(
+    kind: UsageKind,
+    userId: string,
+    work: (use: Use) => T | Promise<T>,
+    cover?: Use,
+  ): Promise<Held<T>>;
 }
 
 export function createUsage(
@@ -27,51 +34,68 @@ export function createUsage(
   openai: OpenAIClient | undefined,
   clock: () => number = Date.now,
 ): Usage {
+  function hold(kind: UsageKind, userId: string, cover: Use | undefined): Use | Refusal {
+    if (!openai) return { ok: false, refusal: 'not_set_up', reason: NOT_SET_UP };
+    if (cover?.kind === kind) return { kind, openai: cover.openai, settle: () => 'covered' };
+    const now = clock();
+    const limited = limitReason(sql, kind, userId, now);
+    if (limited) return { ok: false, refusal: 'limited', reason: limited };
+    const { id } = sql
+      .exec<{ id: number }>(
+        'INSERT INTO usage (kind, user_id, at) VALUES (?, ?, ?) RETURNING id',
+        kind,
+        userId,
+        now,
+      )
+      .one();
+    let counted = false;
+    let settlement: { as: Settlement | undefined } | undefined;
+    const markCounted = ({ signal }: CallOptions) => {
+      if (settlement) throw new Error(`This ${kind} Use is already settled`);
+      signal.throwIfAborted();
+      counted = true;
+    };
+    const client: OpenAIClient = {
+      async respond(body, options) {
+        markCounted(options);
+        return openai.respond(body, options);
+      },
+      async decide(body, options) {
+        markCounted(options);
+        return openai.decide(body, options);
+      },
+      async generateImage(body, options) {
+        markCounted(options);
+        return openai.generateImage(body, options);
+      },
+      async editImage(body, options) {
+        markCounted(options);
+        return openai.editImage(body, options);
+      },
+    };
+    const settle = () => {
+      if (settlement) return settlement.as;
+      settlement = { as: undefined };
+      try {
+        if (!counted) sql.exec('DELETE FROM usage WHERE id = ?', id);
+        settlement.as = counted ? 'counted' : 'refunded';
+      } catch (error) {
+        log.error('Settling a Use failed', { kind, userId, error });
+      }
+      return settlement.as;
+    };
+    return { kind, openai: client, settle };
+  }
+
   return {
-    hold(kind, userId) {
-      if (!openai) return { ok: false, refusal: 'not_set_up', reason: NOT_SET_UP };
-      const now = clock();
-      const limited = limitReason(sql, kind, userId, now);
-      if (limited) return { ok: false, refusal: 'limited', reason: limited };
-      const { id } = sql
-        .exec<{ id: number }>(
-          'INSERT INTO usage (kind, user_id, at) VALUES (?, ?, ?) RETURNING id',
-          kind,
-          userId,
-          now,
-        )
-        .one();
-      let counted = false;
-      let settled = false;
-      const markCounted = ({ signal }: CallOptions) => {
-        if (settled) throw new Error(`This ${kind} Use is already settled`);
-        signal.throwIfAborted();
-        counted = true;
-      };
-      const client: OpenAIClient = {
-        async respond(body, options) {
-          markCounted(options);
-          return openai.respond(body, options);
-        },
-        async decide(body, options) {
-          markCounted(options);
-          return openai.decide(body, options);
-        },
-        async generateImage(body, options) {
-          markCounted(options);
-          return openai.generateImage(body, options);
-        },
-        async editImage(body, options) {
-          markCounted(options);
-          return openai.editImage(body, options);
-        },
-      };
-      const settle = () => {
-        if (!settled && !counted) sql.exec('DELETE FROM usage WHERE id = ?', id);
-        settled = true;
-        return counted ? 'counted' : 'refunded';
-      };
-      return { ok: true, use: { kind, openai: client, settle } };
+    async withUse(kind, userId, work, cover) {
+      const use = hold(kind, userId, cover);
+      if ('ok' in use) return use;
+      try {
+        return { ok: true, value: await work(use) };
+      } finally {
+        use.settle();
+      }
     },
   };
 }
