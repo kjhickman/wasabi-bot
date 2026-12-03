@@ -9,6 +9,7 @@ const VERIFY_DIR = join(REPO, '.verify');
 const CURRENT = join(VERIFY_DIR, 'current.json');
 const DEFAULT_PORT = 5199;
 const DISCORD = 'https://discord.com/api/v10';
+const SLOW_REQUEST_MS = 2_000;
 const DISCORD_EPOCH_MS = 1_420_070_400_000n;
 const STALE_CHANNEL_MS = 6 * 60 * 60_000;
 const VOICE_LOCK_STALE_MS = 20 * 60_000;
@@ -127,13 +128,23 @@ function save(instance, label, file, data) {
 
 async function discord(route, init = {}, token = secrets().DISCORD_BOT_TOKEN) {
   for (let attempt = 0; ; attempt++) {
+    const started = Date.now();
     const response = await fetch(`${DISCORD}${route}`, {
       ...init,
       headers: { Authorization: `Bot ${token}`, ...init.headers },
     });
     const body = await response.json().catch(() => null);
+    const tookMs = Date.now() - started;
+    if (tookMs > SLOW_REQUEST_MS)
+      console.log(
+        `Discord ${init.method ?? 'GET'} ${route} took ${tookMs}ms (${response.status}).`,
+      );
     if (response.status === 429 && attempt < 3 && !(init.body instanceof FormData)) {
-      await sleep(Math.ceil((body?.retry_after ?? 1) * 1_000) + 250);
+      const waitMs = Math.ceil((body?.retry_after ?? 1) * 1_000) + 250;
+      console.log(
+        `Discord rate-limited ${init.method ?? 'GET'} ${route} (${response.headers.get('x-ratelimit-scope') ?? 'unknown'} scope, bucket ${response.headers.get('x-ratelimit-bucket') ?? 'unknown'}): waiting ${waitMs}ms.`,
+      );
+      await sleep(waitMs);
       continue;
     }
     return { status: response.status, ok: response.ok, body };
@@ -151,6 +162,7 @@ async function gatewayControl(port, action, method = 'GET') {
 }
 
 async function explorer(port, path, body) {
+  const started = Date.now();
   const response = await fetch(`http://localhost:${port}/cdn-cgi/local/explorer/api${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json' },
@@ -158,6 +170,8 @@ async function explorer(port, path, body) {
     signal: AbortSignal.timeout(10_000),
   });
   const json = await response.json();
+  const tookMs = Date.now() - started;
+  if (tookMs > SLOW_REQUEST_MS) console.log(`Explorer ${path} took ${tookMs}ms.`);
   if (!json.success) throw new Error(`explorer ${path}: ${JSON.stringify(json.errors)}`);
   return json.result;
 }
