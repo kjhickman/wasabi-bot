@@ -123,14 +123,26 @@ jobs:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
           jq -r '.[] | select(.type == "result") | "Review of PR #\(env.PR): \(.duration_ms / 60000 | floor) min, \(.num_turns) turns, $\(.total_cost_usd) at API prices"' "$EXECUTION_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
-          cp "$EXECUTION_FILE" "$RUNNER_TEMP/review-execution.json"
+
+      - name: Redact and encrypt the Reviewer's session
+        id: transcript
+        if: always()
+        continue-on-error: true
+        env:
+          FACTORY_SECRETS: >-
+            {"CLAUDE_CODE_OAUTH_TOKEN": ${{ toJSON(secrets.CLAUDE_CODE_OAUTH_TOKEN) }},
+            "GITHUB_TOKEN": ${{ toJSON(github.token) }}}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          context=$(jq -n --arg pr "$PR" --arg base "$BASE_REF" --arg head "$HEAD_SHA" '{pr: ($pr | tonumber), baseRef: $base, headSha: $head}')
+          node .github/factory/transcript.ts pack --label "review-pr-$PR" --execution-file "$EXECUTION_FILE" --context "$context" --out "$RUNNER_TEMP/transcript.age"
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.transcript.outcome == 'success'
         with:
-          name: factory-review-pr-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/review-execution.json
-          if-no-files-found: ignore
+          name: factory-transcript-review-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.age
 
   post:
     needs: [start, review]
