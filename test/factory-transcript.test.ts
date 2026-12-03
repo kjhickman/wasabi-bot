@@ -359,15 +359,17 @@ describe('selectArtifacts', () => {
     artifact(7, 'factory-transcript-review-pr-21-330-1'),
     artifact(8, 'factory-build-issue-19'),
     artifact(9, 'factory-review-pr-20-1'),
+    artifact(10, 'factory-transcript-risk-pr-20-315-1'),
+    artifact(11, 'factory-transcript-risk-pr-200-316-1'),
   ];
   const ids = (query: Query) => selectArtifacts(artifacts, query).map(({ id }) => id);
 
-  it("selects an issue's builds and the reviews of its PRs, oldest run first", () => {
-    expect(ids({ kind: 'issue', issue: 19, prs: [20] })).toEqual([4, 3, 1, 2]);
+  it("selects an issue's builds and every agent run on its PRs, oldest run first", () => {
+    expect(ids({ kind: 'issue', issue: 19, prs: [20] })).toEqual([4, 3, 1, 2, 10]);
   });
 
-  it("selects a PR's reviews and the builds of the issue it comes from", () => {
-    expect(ids({ kind: 'pr', pr: 20, issue: 19 })).toEqual([4, 3, 1, 2]);
+  it("selects a PR's agent runs and the builds of the issue it comes from", () => {
+    expect(ids({ kind: 'pr', pr: 20, issue: 19 })).toEqual([4, 3, 1, 2, 10]);
     expect(ids({ kind: 'pr', pr: 21, issue: null })).toEqual([7]);
   });
 

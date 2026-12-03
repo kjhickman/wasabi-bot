@@ -150,6 +150,26 @@ jobs:
         run: |
           printf '%s' "$RESULT" | jq -r '"## Blast radius: \(.level)\n\n\(.summary)\n\n\(.door) door: \(.door_reason)\n\n\(.reasons | map("- " + .) | join("\n"))\n\n\(.report)"' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Redact and encrypt the risk agent's session
+        id: transcript
+        if: always()
+        continue-on-error: true
+        env:
+          FACTORY_SECRETS: >-
+            {"CLAUDE_CODE_OAUTH_TOKEN": ${{ toJSON(secrets.CLAUDE_CODE_OAUTH_TOKEN) }},
+            "GITHUB_TOKEN": ${{ toJSON(github.token) }}}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          HEAD_SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          context=$(jq -n --arg pr "$PR" --arg head "$HEAD_SHA" '{pr: ($pr | tonumber), headSha: $head}')
+          node .github/factory/transcript.ts pack --label "risk-pr-$PR" --execution-file "$EXECUTION_FILE" --context "$context" --out "$RUNNER_TEMP/transcript.age"
+
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.transcript.outcome == 'success'
+        with:
+          name: factory-transcript-risk-pr-${{ env.PR }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.age
+
   record-risk:
     needs: [gate, risk]
     if: always() && needs.gate.outputs.needs_risk == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish)
