@@ -240,6 +240,14 @@ function snowflakeMs(id) {
   return Number((BigInt(id) >> 22n) + DISCORD_EPOCH_MS);
 }
 
+const guildChannels = new Map();
+
+function channelsOf(guildId) {
+  if (!guildChannels.has(guildId))
+    guildChannels.set(guildId, discord(`/guilds/${guildId}/channels`));
+  return guildChannels.get(guildId);
+}
+
 async function testPlace(flags = {}) {
   let guildId = flags.guild ?? config('VERIFY_GUILD_ID');
   if (!guildId) {
@@ -249,7 +257,7 @@ async function testPlace(flags = {}) {
   }
   if (!guildId)
     throw new Error('The Dev bot is in several guilds; pass --guild or set VERIFY_GUILD_ID.');
-  const channels = await discord(`/guilds/${guildId}/channels`);
+  const channels = await channelsOf(guildId);
   const text = channels.body.filter((channel) => channel.type === 0);
   const channelId =
     flags.channel ??
