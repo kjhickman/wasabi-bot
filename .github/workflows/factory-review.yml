@@ -134,7 +134,7 @@ jobs:
 
   post:
     needs: [start, review]
-    if: ${{ !cancelled() && needs.start.result == 'success' && needs.review.result != 'cancelled' }}
+    if: ${{ !cancelled() && needs.start.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -145,6 +145,7 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       HEAD_REF: ${{ github.head_ref }}
+      REVIEW_RESULT: ${{ needs.review.result }}
       RESULT: ${{ needs.review.outputs.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -159,6 +160,12 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.post-token.outputs.token }}
         run: |
+          head=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          if [ "$REVIEW_RESULT" = cancelled ] && [ "$head" != "$HEAD_SHA" ]; then
+            echo "A push to $head superseded this review."
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           verdict=$(printf '%s' "$RESULT" | jq -r '.verdict // ""' 2>/dev/null || true)
           if [ -z "$verdict" ]; then
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "The factory review of $HEAD_SHA didn't finish. Run: $RUN_URL"
@@ -205,7 +212,7 @@ jobs:
           fi
 
       - name: Record the verdict on the reviewed commit
-        if: always() && steps.post-token.outcome == 'success'
+        if: always() && steps.post-token.outcome == 'success' && steps.post.outputs.superseded != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           STATE: ${{ steps.post.outputs.state || 'error' }}
