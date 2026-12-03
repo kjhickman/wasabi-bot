@@ -117,6 +117,7 @@ Everything goes under `.verify/runs/<run-id>/`, which git ignores and which surv
 - `<label>/transcript.txt`: one line per message, with timestamp, message ID, author, `[reply to …]` or `[/cmd by …]`, content, and any files
 - `<label>/spans.json` and `<label>/logs.json`: traces with outcomes and attributes (`chat` carries `use`, `history`, `image`, and `dm`; each tool span carries `use: covered`)
 - `<label>/sql-*.json`, `<label>/voice-*.json`, `listener/*.json`: state checks
+- `<step>-failure/`: when a `smoke` step fails, every span and log since `launch` (`spans.json`, `logs.json`) and `docker logs` of each container this run started (`container-<id>.log`), taken before `stop` removes them
 - `teardown.json`: what `stop` did
 
 Proof standards:
