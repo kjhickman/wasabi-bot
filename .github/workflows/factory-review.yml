@@ -134,7 +134,7 @@ jobs:
 
   post:
     needs: [start, review]
-    if: ${{ !cancelled() && needs.start.result == 'success' }}
+    if: ${{ !cancelled() && needs.start.result == 'success' && needs.review.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -144,6 +144,7 @@ jobs:
     env:
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.head_ref }}
       RESULT: ${{ needs.review.outputs.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -212,4 +213,7 @@ jobs:
         run: |
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
             -f state="$STATE" -f context=factory/review -f description="$DESCRIPTION" -f target_url="$RUN_URL" >/dev/null
-          gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/factory:review" >/dev/null || true
+          head=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          if [ "$head" = "$HEAD_SHA" ] || [[ "$HEAD_REF" != factory/* ]]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/factory:review" >/dev/null || true
+          fi
