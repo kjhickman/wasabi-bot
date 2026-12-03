@@ -1,0 +1,87 @@
+name: Factory smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/factory-smoke.yml
+      - .github/factory/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-smoke
+  cancel-in-progress: false
+
+env:
+  PSTACK_REPO: https://github.com/michael-denyer/pstack-claude
+  PSTACK_SHA: 659af623a39f8265119e79eff784bf9338f39d58
+
+jobs:
+  smoke:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          app-id: ${{ vars.WASABI_AGENT_APP_ID }}
+          private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v7
+
+      - name: Prove the App can push a branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: factory/smoke-${{ github.run_id }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/heads/$BRANCH" -f sha="$GITHUB_SHA" >/dev/null
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
+          echo "Wasabi Factory created and deleted $BRANCH"
+
+      - name: Fetch pstack at its pinned commit
+        run: |
+          git init -q "$RUNNER_TEMP/pstack-claude"
+          git -C "$RUNNER_TEMP/pstack-claude" fetch -q --depth 1 "$PSTACK_REPO" "$PSTACK_SHA"
+          git -C "$RUNNER_TEMP/pstack-claude" checkout -q FETCH_HEAD
+
+      - name: Install the factory's pstack model sheet
+        run: |
+          mkdir -p ~/.claude
+          cp .github/factory/pstack-models.md ~/.claude/pstack-models.md
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app-token.outputs.token }}
+          plugin_marketplaces: ${{ runner.temp }}/pstack-claude
+          plugins: pstack@pstack-claude
+          claude_args: >-
+            --max-turns 12
+            --allowedTools Read,Glob,Grep,Skill
+            --json-schema '{"type":"object","required":["pstack_skills","poteto_mode_read","feature_model","session_hook_seen"],"properties":{"pstack_skills":{"type":"array","items":{"type":"string"}},"poteto_mode_read":{"type":"boolean"},"feature_model":{"type":"string"},"session_hook_seen":{"type":"boolean"}}}'
+          prompt: |
+            This is a smoke test of the factory's agent setup. No human is watching. Change nothing.
+
+            1. List every skill in your available skills whose name starts with "pstack:".
+            2. Invoke the pstack:poteto-mode skill with the Skill tool and confirm its instructions loaded.
+            3. Report the value of the "feature, refactoring" line in the pstack model sheet you were given, exactly as written.
+            4. Report whether your context held pstack's session-start routing text before this prompt.
+
+            Answer only through the structured output.
+
+      - name: Check the agent loaded pstack
+        env:
+          RESULT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          echo "$RESULT" | jq .
+          echo "$RESULT" | jq -e '
+            (.pstack_skills | any(. == "pstack:poteto-mode") and any(. == "pstack:interrogate"))
+            and .poteto_mode_read
+            and .feature_model == "opus @xhigh"
+            and .session_hook_seen
+          ' >/dev/null || { echo "::error::The agent didn't load pstack as expected."; exit 1; }
