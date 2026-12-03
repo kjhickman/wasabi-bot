@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   decide,
+  doorStatus,
   factsFrom,
   followupsDue,
   followupsFor,
@@ -65,6 +66,7 @@ const passing: Raw = {
   checkRuns: [run('verify', 'success', 11), run('discord-e2e', 'success', 12)],
   statuses: [
     status('factory/risk', 'success', 'low: one command and its tests'),
+    status('factory/door', 'success', 'two-way: reverting restores the old /choose'),
     status('factory/review', 'success', 'No findings'),
   ],
 };
@@ -91,6 +93,7 @@ function input(result: Decision, name: string) {
 
 const reviewPassed = status('factory/review', 'success', 'No findings');
 const riskLow = status('factory/risk', 'success', 'low: one command and its tests');
+const doorTwoWay = status('factory/door', 'success', 'two-way: reverting restores the old /choose');
 
 describe('decide', () => {
   it('would merge a small factory PR when every input passes', () => {
@@ -115,6 +118,11 @@ describe('decide', () => {
         { name: 'discord-e2e', outcome: 'pass', reason: 'the check succeeded' },
         { name: 'review', outcome: 'pass', reason: 'passed: "No findings"' },
         { name: 'risk', outcome: 'pass', reason: 'passed: "low: one command and its tests"' },
+        {
+          name: 'door',
+          outcome: 'pass',
+          reason: 'passed: "two-way: reverting restores the old /choose"',
+        },
       ],
     });
   });
@@ -385,7 +393,7 @@ describe('decide', () => {
       reason: 'failed: "1 verified finding(s)"',
     },
   ])('judges the review as $outcome: $reason', ({ review, verdict, outcome, reason }) => {
-    const result = decision({ statuses: [riskLow, ...review] });
+    const result = decision({ statuses: [riskLow, doorTwoWay, ...review] });
     expect(result.verdict).toBe(verdict);
     expect(input(result, 'review')).toEqual({ name: 'review', outcome, reason });
   });
@@ -472,7 +480,91 @@ describe('decide', () => {
       'discord-e2e: pass',
       'review: pass',
       'risk: skip',
+      'door: skip',
     ]);
+  });
+
+  it.each([
+    {
+      door: doorTwoWay,
+      verdict: 'merge',
+      outcome: 'pass',
+      reason: 'passed: "two-way: reverting restores the old /choose"',
+    },
+    {
+      door: status('factory/door', 'failure', 'one-way: drops the radio_sessions table'),
+      verdict: 'hold',
+      outcome: 'hold',
+      reason: 'failed: "one-way: drops the radio_sessions table"',
+    },
+    {
+      door: status('factory/door', 'error', 'The risk assessment gave no door'),
+      verdict: 'hold',
+      outcome: 'hold',
+      reason: 'errored: "The risk assessment gave no door"',
+    },
+  ])('judges a door status of $door.state as $outcome', ({ door, verdict, outcome, reason }) => {
+    const result = decision({ statuses: [riskLow, door, reviewPassed] });
+    expect(result).toMatchObject({ verdict, needsRisk: false });
+    expect(input(result, 'door')).toEqual({ name: 'door', outcome, reason });
+  });
+
+  it.each([
+    { why: 'an earlier input holds', change: { files: [{ filename: 'package.json' }] } },
+    {
+      why: 'the risk holds',
+      change: {
+        statuses: [
+          status('factory/risk', 'failure', 'high: drops the radio lock'),
+          status('factory/door', 'failure', 'one-way: drops the radio lock'),
+          reviewPassed,
+        ],
+      },
+    },
+  ])('skips the door when $why', ({ change }) => {
+    const result = decision(change);
+    expect(result).toMatchObject({ verdict: 'hold', needsRisk: false });
+    expect(input(result, 'door')).toEqual({
+      name: 'door',
+      outcome: 'skip',
+      reason: 'not assessed: the PR is already held',
+    });
+  });
+
+  it.each([
+    { why: 'the risk is being assessed', risk: [status('factory/risk', 'pending', 'Assessing')] },
+    { why: 'nothing is assessed yet', risk: [] },
+  ])('waits on the door with the risk when $why', ({ risk }) => {
+    const result = decision({ statuses: [...risk, reviewPassed] });
+    expect(result.verdict).toBe('wait');
+    expect(input(result, 'door')).toEqual({
+      name: 'door',
+      outcome: 'wait',
+      reason: 'assessed with the risk',
+    });
+  });
+
+  it('reassesses the risk when it passed before doors were recorded', () => {
+    const result = decision({ statuses: [riskLow, reviewPassed] });
+    expect(result).toMatchObject({ verdict: 'wait', needsRisk: true });
+    expect(input(result, 'risk')?.outcome).toBe('pass');
+    expect(input(result, 'door')).toEqual({
+      name: 'door',
+      outcome: 'wait',
+      reason: 'reassessing: the risk was recorded without a door',
+    });
+  });
+
+  it('waits without asking again once the reassessment has started', () => {
+    const reassessing = status('factory/risk', 'pending', 'Assessing the blast radius');
+    const result = decision({ statuses: [reassessing, riskLow, reviewPassed] });
+    expect(result).toMatchObject({ verdict: 'wait', needsRisk: false });
+    expect(input(result, 'risk')?.outcome).toBe('wait');
+    expect(input(result, 'door')).toEqual({
+      name: 'door',
+      outcome: 'wait',
+      reason: 'assessed with the risk',
+    });
   });
 });
 
@@ -499,7 +591,7 @@ describe('gateStatus', () => {
     const result = decision({ checkRuns: [run('verify', null, 1)], statuses: [] });
     expect(gateStatus(result)).toEqual({
       state: 'pending',
-      description: 'Waiting on verify, discord-e2e, review, risk',
+      description: 'Waiting on verify, discord-e2e, review, risk, door',
     });
   });
 
@@ -545,6 +637,7 @@ At \`27e29df\`. The Gate is in shadow mode, so it only reports and Kyle still me
 | ✅ | discord-e2e | the check succeeded |
 | 🛑 | review | failed: "blocker \\| the lock leaks" |
 | ➖ | risk | not assessed: the PR is already held ([assessment](https://github.com/kjhickman/wasabi-bot/actions/runs/7)) |
+| ➖ | door | not assessed: the PR is already held |
 
 Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).`);
   });
@@ -561,7 +654,7 @@ Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).
     const facts = factsFrom(github(change), now);
     const lines = gateComment(decide(facts), facts, null).split('\n');
     expect(lines.slice(0, 2)).toEqual(['<!-- factory-gate -->', heading]);
-    expect(lines.at(-1)).toMatch(/^\| .* \| risk \| .* \|$/);
+    expect(lines.at(-1)).toMatch(/^\| .* \| door \| .* \|$/);
   });
 
   it('shows the waiting risk row without a link before any assessment', () => {
@@ -584,6 +677,7 @@ verify: pass, the check succeeded
 discord-e2e: pass, the check succeeded
 review: pass, passed: "No findings"
 risk: wait, assessing the blast radius
+door: wait, assessed with the risk
 verdict: wait`);
   });
 });
@@ -620,6 +714,46 @@ describe('riskStatus', () => {
     expect(riskStatus(result)).toEqual({
       state: 'error',
       description: "The risk assessment didn't finish",
+    });
+  });
+});
+
+describe('doorStatus', () => {
+  it.each([
+    { door: 'two-way', state: 'success' },
+    { door: 'one-way', state: 'failure' },
+  ])('maps a $door door to $state', ({ door, state }) => {
+    expect(
+      doorStatus({
+        level: 'low',
+        reasons: [],
+        summary: 'one command',
+        door,
+        door_reason: 'reverting restores the old /choose',
+      }),
+    ).toEqual({ state, description: `${door}: reverting restores the old /choose` });
+  });
+
+  it('clips a long reason to 140 characters', () => {
+    const { description } = doorStatus({ door: 'two-way', door_reason: 'x'.repeat(200) });
+    expect(description).toBe(`two-way: ${'x'.repeat(130)}…`);
+  });
+
+  it.each([
+    { why: 'nothing came back', result: undefined },
+    { why: 'the result is null', result: null },
+    { why: 'the result is a string', result: 'two-way' },
+    {
+      why: 'the risk came back without a door',
+      result: { level: 'low', reasons: [], summary: 'fine' },
+    },
+    { why: 'the door is unknown', result: { door: 'revolving', door_reason: 'fine' } },
+    { why: 'the reason is missing', result: { door: 'two-way' } },
+    { why: 'the reason is not text', result: { door: 'two-way', door_reason: ['fine'] } },
+  ])('reports an error when $why', ({ result }) => {
+    expect(doorStatus(result)).toEqual({
+      state: 'error',
+      description: 'The risk assessment gave no door',
     });
   });
 });

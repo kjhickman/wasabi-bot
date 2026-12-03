@@ -83,6 +83,7 @@ export type Facts = {
   checks: Record<CheckName, Check>;
   review: Status;
   risk: Status;
+  door: Status;
 };
 
 export type Outcome = 'pass' | 'hold' | 'wait' | 'skip';
@@ -118,6 +119,7 @@ export function factsFrom(raw: Raw, now: Date): Facts {
     },
     review: statusFrom(raw.statuses, 'factory/review', now),
     risk: statusFrom(raw.statuses, 'factory/risk', now),
+    door: statusFrom(raw.statuses, 'factory/door', now),
   };
 }
 
@@ -253,6 +255,18 @@ function judgeRisk({ risk }: Facts, earlier: readonly Input[]): Judgement {
   return wait('assessed once CI and the review pass');
 }
 
+function judgeDoor({ door }: Facts, earlier: readonly Input[]): Judgement {
+  if (earlier.some(({ outcome }) => outcome === 'hold')) {
+    return skip('not assessed: the PR is already held');
+  }
+  if (door.state === 'success') return pass(quote(door));
+  if (door.state === 'failure' || door.state === 'error') return hold(quote(door));
+  if (door.state === 'none' && earlier.every(({ outcome }) => outcome === 'pass')) {
+    return { ...wait('reassessing: the risk was recorded without a door'), needsRisk: true };
+  }
+  return wait('assessed with the risk');
+}
+
 const rules: Rule[] = [
   { name: 'origin', judge: judgeOrigin },
   { name: 'state', judge: judgeState },
@@ -262,6 +276,7 @@ const rules: Rule[] = [
   checkRule('discord-e2e'),
   { name: 'review', judge: judgeReview },
   { name: 'risk', judge: judgeRisk },
+  { name: 'door', judge: judgeDoor },
 ];
 
 export function decide(facts: Facts): Decision {
@@ -354,20 +369,36 @@ const riskStates = {
   high: 'failure',
 } as const satisfies Record<string, StatusWrite['state']>;
 
-function isRiskLevel(value: unknown): value is keyof typeof riskStates {
-  return typeof value === 'string' && Object.hasOwn(riskStates, value);
+const doorStates = {
+  'two-way': 'success',
+  'one-way': 'failure',
+} as const satisfies Record<string, StatusWrite['state']>;
+
+function isKeyOf<T extends object>(table: T, value: unknown): value is keyof T & string {
+  return typeof value === 'string' && Object.hasOwn(table, value);
+}
+
+function fieldsOf(result: unknown): Record<string, unknown> {
+  return typeof result === 'object' && result !== null ? (result as Record<string, unknown>) : {};
 }
 
 export function riskStatus(result: unknown): StatusWrite {
-  const { level, reasons, summary } =
-    typeof result === 'object' && result !== null ? (result as Record<string, unknown>) : {};
+  const { level, reasons, summary } = fieldsOf(result);
   const wellFormed =
-    isRiskLevel(level) &&
+    isKeyOf(riskStates, level) &&
     typeof summary === 'string' &&
     Array.isArray(reasons) &&
     reasons.every((reason) => typeof reason === 'string');
   if (!wellFormed) return { state: 'error', description: "The risk assessment didn't finish" };
   return { state: riskStates[level], description: clip(`${level}: ${summary}`) };
+}
+
+export function doorStatus(result: unknown): StatusWrite {
+  const { door, door_reason } = fieldsOf(result);
+  if (!isKeyOf(doorStates, door) || typeof door_reason !== 'string') {
+    return { state: 'error', description: 'The risk assessment gave no door' };
+  }
+  return { state: doorStates[door], description: clip(`${door}: ${door_reason}`) };
 }
 
 const FOLLOWUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -627,9 +658,15 @@ function evaluate(ctx: Ctx, pr: number) {
 }
 
 function recordRisk(ctx: Ctx, sha: string) {
-  const status = riskStatus(parseJson(process.env['RISK_RESULT'] ?? ''));
-  console.log(`factory/risk on ${sha.slice(0, 7)}: ${status.state}, ${status.description}`);
-  postStatus(ctx, sha, 'factory/risk', status);
+  const result = parseJson(process.env['RISK_RESULT'] ?? '');
+  const doorBeforeRisk: [string, StatusWrite][] = [
+    ['factory/door', doorStatus(result)],
+    ['factory/risk', riskStatus(result)],
+  ];
+  for (const [context, status] of doorBeforeRisk) {
+    console.log(`${context} on ${sha.slice(0, 7)}: ${status.state}, ${status.description}`);
+    postStatus(ctx, sha, context, status);
+  }
 }
 
 function findLogIssue(ctx: Ctx): number {
