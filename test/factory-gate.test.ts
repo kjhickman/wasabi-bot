@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   decide,
   factsFrom,
+  gateComment,
+  gateReport,
+  gateStatus,
+  riskStatus,
   type Decision,
   type Raw,
   type RawCheckRun,
@@ -458,5 +462,153 @@ describe('decide', () => {
       'review: pass',
       'risk: skip',
     ]);
+  });
+});
+
+describe('gateStatus', () => {
+  it('reports a merge as success', () => {
+    expect(gateStatus(decision())).toEqual({
+      state: 'success',
+      description: 'Would merge: every input passes',
+    });
+  });
+
+  it('reports a hold as failure, naming the held inputs', () => {
+    const result = decision({
+      files: [{ filename: 'package.json' }],
+      checkRuns: [run('verify', 'failure', 1), run('discord-e2e', 'success', 2)],
+    });
+    expect(gateStatus(result)).toEqual({
+      state: 'failure',
+      description: 'Would hold: paths, verify',
+    });
+  });
+
+  it('reports a wait as pending, naming the inputs it waits on', () => {
+    const result = decision({ checkRuns: [run('verify', null, 1)], statuses: [] });
+    expect(gateStatus(result)).toEqual({
+      state: 'pending',
+      description: 'Waiting on verify, discord-e2e, review, risk',
+    });
+  });
+
+  it('clips the description to the 140 characters GitHub allows', () => {
+    const inputs = Array.from({ length: 30 }, (_, index) => ({
+      name: `input-${index}`,
+      outcome: 'hold' as const,
+      reason: 'held',
+    }));
+    const { description } = gateStatus({ verdict: 'hold', needsRisk: false, inputs });
+    expect(description).toHaveLength(140);
+    expect(description).toMatch(/^Would hold: input-0, input-1, .*…$/);
+  });
+});
+
+describe('gateComment', () => {
+  it('renders a sticky comment with a row per input and links the risk run', () => {
+    const facts = factsFrom(
+      github({
+        pull: { changed_files: 2 },
+        files: [{ filename: 'src/commands/choose.ts' }, { filename: '.claude/skills/x/SKILL.md' }],
+        statuses: [
+          { ...riskLow, target_url: 'https://github.com/kjhickman/wasabi-bot/actions/runs/7' },
+          status('factory/review', 'failure', 'blocker | the lock leaks'),
+        ],
+      }),
+      now,
+    );
+    expect(
+      gateComment(decide(facts), facts, 'https://github.com/kjhickman/wasabi-bot/actions/runs/9'),
+    ).toBe(`<!-- factory-gate -->
+## Factory gate (shadow): would hold
+
+At \`27e29df\`. The Gate is in shadow mode, so it only reports and Kyle still merges by hand.
+
+| | Input | Reason |
+| --- | --- | --- |
+| ✅ | origin | wasabi-factory[bot] opened it from factory/issue-19, for an issue kjhickman opened |
+| ✅ | state | the PR is open and ready for review |
+| ✅ | size | 236 changed lines (limit 400), 2 files (limit 15) |
+| 🛑 | paths | touches held paths: .claude/skills/x/SKILL.md |
+| ✅ | verify | the check succeeded |
+| ✅ | discord-e2e | the check succeeded |
+| 🛑 | review | failed: "blocker \\| the lock leaks" |
+| ➖ | risk | not assessed: the PR is already held ([assessment](https://github.com/kjhickman/wasabi-bot/actions/runs/7)) |
+
+Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).`);
+  });
+
+  it.each([
+    { verdict: 'merge', change: {}, heading: '## Factory gate (shadow): would merge' },
+    { verdict: 'wait', change: { statuses: [] }, heading: '## Factory gate (shadow): waiting' },
+    {
+      verdict: 'hold',
+      change: { pull: { draft: true, state: 'closed' as const } },
+      heading: '## Factory gate (shadow): would hold',
+    },
+  ])('heads a $verdict with "$heading"', ({ change, heading }) => {
+    const facts = factsFrom(github(change), now);
+    const lines = gateComment(decide(facts), facts, null).split('\n');
+    expect(lines.slice(0, 2)).toEqual(['<!-- factory-gate -->', heading]);
+    expect(lines.at(-1)).toBe('Evaluated locally.');
+  });
+
+  it('shows the waiting risk row without a link before any assessment', () => {
+    const facts = factsFrom(github({ statuses: [reviewPassed] }), now);
+    expect(gateComment(decide(facts), facts, null)).toContain(
+      '| ⏳ | risk | assessing the blast radius |',
+    );
+  });
+});
+
+describe('gateReport', () => {
+  it('prints one line per input and then the verdict', () => {
+    const facts = factsFrom(github({ statuses: [reviewPassed] }), now);
+    expect(gateReport(decide(facts), facts)).toBe(`PR #20 at 27e29df:
+origin: pass, wasabi-factory[bot] opened it from factory/issue-19, for an issue kjhickman opened
+state: pass, the PR is open and ready for review
+size: pass, 236 changed lines (limit 400), 5 files (limit 15)
+paths: pass, touches no held path
+verify: pass, the check succeeded
+discord-e2e: pass, the check succeeded
+review: pass, passed: "No findings"
+risk: wait, assessing the blast radius
+verdict: wait`);
+  });
+});
+
+describe('riskStatus', () => {
+  it.each([
+    { level: 'low', state: 'success' },
+    { level: 'medium', state: 'failure' },
+    { level: 'high', state: 'failure' },
+  ])('maps a $level assessment to $state', ({ level, state }) => {
+    expect(
+      riskStatus({
+        level,
+        reasons: ['touches only /choose'],
+        summary: 'one command and its tests',
+      }),
+    ).toEqual({ state, description: `${level}: one command and its tests` });
+  });
+
+  it('clips a long summary to 140 characters', () => {
+    const { description } = riskStatus({ level: 'low', reasons: [], summary: 'x'.repeat(200) });
+    expect(description).toBe(`low: ${'x'.repeat(134)}…`);
+  });
+
+  it.each([
+    { why: 'nothing came back', result: undefined },
+    { why: 'the result is null', result: null },
+    { why: 'the result is a string', result: 'low' },
+    { why: 'the level is unknown', result: { level: 'none', reasons: [], summary: 'fine' } },
+    { why: 'the summary is missing', result: { level: 'low', reasons: [] } },
+    { why: 'the reasons are missing', result: { level: 'low', summary: 'fine' } },
+    { why: 'a reason is not text', result: { level: 'low', reasons: [3], summary: 'fine' } },
+  ])('reports an error when $why', ({ result }) => {
+    expect(riskStatus(result)).toEqual({
+      state: 'error',
+      description: "The risk assessment didn't finish",
+    });
   });
 });
