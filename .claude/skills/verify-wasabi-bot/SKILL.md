@@ -58,7 +58,7 @@ This check is read-only. Run it first, and run it again whenever anything looks 
 
 - our process is alive, our process group owns the port, and no other dev server for this repo is running
 - `/gateway/status`: `mode: dev`, connected, no `error`, and `commandsError: null`
-- the Wasabi token resolves, and the commands registered with Discord match the code (`Mock, caption, choose, conch, edit, flip, help, imagine, radio`)
+- the Wasabi token resolves, and the commands registered with Discord match the code (`Mock, caption, choose, conch, edit, flip, help, imagine, radio`). With `ONLY_CHANNEL_ID` set the bot is shared, and another run may have registered its own branch's commands, so doctor skips this check.
 - the driver token is valid and the driver is in the test guild
 
 It prints the test place and exits non-zero on any `FAIL`.
@@ -151,16 +151,17 @@ If `.verify/current.json` is gone but something still holds the port, or a `veri
 
 ## CI
 
-The `discord-e2e` job in `.github/workflows/ci.yml` runs alongside `verify` (no `needs`), and deploys don't wait for it. It drives **WasabiBot (CI)** in the **Wasabi CI** server, so CI runs never share a token or a channel with local Dev. The job:
+The `discord-e2e` job in `.github/workflows/ci.yml` runs alongside `verify` (no `needs`), and deploys don't wait for it. It drives **WasabiBot (CI)** in the **Wasabi CI** server, so CI runs never share a token or a channel with local Dev. Any number of runs go at once, the same way Factory Builders share their bot (see [Factory](#factory)). The job:
 
-1. Writes `.dev.vars` from `CI_DISCORD_BOT_TOKEN`, `CI_GATEWAY_CONTROL_TOKEN`, and `CI_OPENAI_API_KEY`.
-2. Exports `DRIVER_DISCORD_BOT_TOKEN` and `VERIFY_*` from the `CI_*` variables.
-3. Runs `launch`, then `smoke`, then `stop`, which always runs.
-4. Uploads `.verify/runs/` as the `discord-e2e` artifact.
+1. Opens its own channel, `#ci-<run id>-<attempt>`, in the `CI_CATEGORY_ID` category.
+2. Writes `.dev.vars` from `CI_DISCORD_BOT_TOKEN`, `CI_GATEWAY_CONTROL_TOKEN`, and `CI_OPENAI_API_KEY`, with `ONLY_CHANNEL_ID` set to that channel.
+3. Exports `DRIVER_DISCORD_BOT_TOKEN`, `VERIFY_*` from the `CI_*` variables, and `VERIFY_VOICE_LOCK_REF=refs/ci/voice-lock`.
+4. Runs `launch`, then `smoke`, then `stop` and `channel close`, which always run.
+5. Uploads `.verify/runs/` as the `discord-e2e` artifact.
 
-`H smoke` is the fixed gate list. It runs `doctor` first, then three lanes one after another: **chat** (`chat-mention`, `chat-tool-flip`), **silence** (`chat-ignored`), and **radio** (`radio-listen`, `radio-play`, `radio-in-voice`, `radio-stop`, `radio-left-voice`, `radio-unlisten`). The lanes share one channel, and Wasabi reads recent channel history, so a lane running alongside another would see its unanswered requests and act on them. A lane stops at its first failure and skips the rest of its journeys, while the next lanes carry on. `smoke.json` records lane, pass, FAIL, or skip, and the time for each journey. A local run takes about 50–60 s. Run it locally the same way to reproduce a CI failure. To check the CI server from a laptop, use a copy of the repo whose `.dev.vars` holds the CI bot's credentials, and export the `VERIFY_*` and driver variables. When you add a journey, put it in the lane whose state it shares (anything needing voice goes in the radio lane). The silence check ignores Wasabi's replies to other messages, so lanes don't trip it.
+`H smoke` is the fixed gate list. It runs `doctor` first, then three lanes one after another: **chat** (`chat-mention`, `chat-tool-flip`), **silence** (`chat-ignored`), and **radio** (`radio-listen`, `radio-play`, `radio-in-voice`, `radio-stop`, `radio-left-voice`, `radio-unlisten`). The lanes share one channel, and Wasabi reads recent channel history, so a lane running alongside another would see its unanswered requests and act on them. A lane stops at its first failure and skips the rest of its journeys, while the next lanes carry on. `smoke.json` records lane, pass, FAIL, or skip, and the time for each journey. A local run takes about 50–60 s. Run it locally the same way to reproduce a CI failure. To check the CI server from a laptop, use a copy of the repo whose `.dev.vars` holds the CI bot's credentials, open a channel of your own with `H channel open`, and set `ONLY_CHANNEL_ID` and `VERIFY_CHANNEL_ID` to it as CI does. Without `ONLY_CHANNEL_ID`, your copy would also answer in every CI run's channel. When you add a journey, put it in the lane whose state it shares (anything needing voice goes in the radio lane). The silence check ignores Wasabi's replies to other messages, so lanes don't trip it.
 
-All runs share the `discord-e2e` concurrency group, because two runs on the same CI token would both answer every message. GitHub keeps one run going and one waiting, and cancels older waiting runs.
+A fresh channel per run also keeps each run's chat history to itself, so one run's requests and replies can't steer the next. Only the radio lane takes turns, through the voice lock, and it holds the lock for about 25 s. The job has no GitHub concurrency group, because a group keeps only one run waiting and cancels the rest.
 
 ## Factory
 
