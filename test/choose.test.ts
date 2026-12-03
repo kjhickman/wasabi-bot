@@ -127,13 +127,32 @@ describe('/choose', () => {
       options: [option(1, 'Halo'), option(2, 'Halo'), option(3, 'Portal'), count(3)],
       message: 'Give me at least 3 options to choose 3 from.',
     },
-    {
-      options: [option(1, 'Halo'), option(2, 'Halo ')],
-      message: 'Give me at least 2 options to choose from.',
-    },
-  ])('counts a repeated option once: $message', ({ options, message }) => {
+  ])('counts a repeated option once when picking several: $message', ({ options, message }) => {
     expect(() => pick(options)).toThrow(new CommandError(message));
   });
+
+  it.each<[string, APIApplicationCommandInteractionDataOption[]]>([
+    ['no count', [option(1, 'Halo'), option(2, 'Halo ')]],
+    ['count 1', [option(1, 'Halo'), option(2, 'Halo'), count(1)]],
+  ])('keeps repeated options for one pick like before with %s', (_, options) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    expect(pick(options)).toEqual({ content: 'Choosing between: Halo, Halo\nI choose **Halo**!' });
+  });
+
+  it.each([
+    [0.6, 'pizza'],
+    [0.7, 'tacos'],
+  ])(
+    'weighs a repeated option by its copies for one pick: random %s picks %s',
+    (random, choice) => {
+      vi.spyOn(Math, 'random').mockReturnValue(random);
+
+      expect(pick([option(1, 'pizza'), option(2, 'pizza'), option(3, 'tacos')])).toEqual({
+        content: `Choosing between: pizza, pizza, tacos\nI choose **${choice}**!`,
+      });
+    },
+  );
 
   it('never picks a repeated option twice', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);

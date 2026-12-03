@@ -35,26 +35,26 @@ export const choose = {
   },
 
   execute(data) {
-    const differentChoices = new Set<string>();
+    const givenChoices: string[] = [];
     let count = 1;
     for (const option of data.options ?? []) {
       if (option.type === ApplicationCommandOptionType.String && option.value.trim()) {
-        differentChoices.add(option.value.trim());
+        givenChoices.push(option.value.trim());
       }
       if (option.type === ApplicationCommandOptionType.Integer && option.name === 'count') {
         count = option.value;
       }
     }
-    const choices = [...differentChoices];
 
     if (count === 1) {
-      if (choices.length < MIN_OPTIONS) {
+      if (givenChoices.length < MIN_OPTIONS) {
         throw new CommandError(`Give me at least ${MIN_OPTIONS} options to choose from.`);
       }
-      const [choice] = pickDifferent(choices, 1);
-      return { content: `Choosing between: ${choices.join(', ')}\nI choose **${choice}**!` };
+      const choice = givenChoices[Math.floor(Math.random() * givenChoices.length)]!;
+      return { content: `Choosing between: ${givenChoices.join(', ')}\nI choose **${choice}**!` };
     }
 
+    const choices = [...new Set(givenChoices)];
     const needed = Math.max(MIN_OPTIONS, count);
     if (choices.length < needed) {
       throw new CommandError(`Give me at least ${needed} options to choose ${count} from.`);
