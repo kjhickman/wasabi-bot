@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vite-plus/test';
 
 const script = resolve('.github/factory/rework.sh');
 const fakeGh = resolve('test/fixtures/fake-gh');
-const sha = 'abc123';
+const sha = '0123456789abcdef0123456789abcdef01234567';
 const bot = 'wasabi-factory[bot]';
 
 type Repo = {
@@ -25,7 +25,7 @@ type Repo = {
   forkFirst?: boolean;
 };
 
-function decide(repo: Repo, env: Record<string, string> = {}) {
+function run(repo: Repo, env: Record<string, string> = {}) {
   const state = mkdtempSync(join(tmpdir(), 'fake-gh-'));
   const bin = join(state, 'bin');
   mkdirSync(bin);
@@ -55,14 +55,19 @@ function decide(repo: Repo, env: Record<string, string> = {}) {
       ...env,
     },
   });
-  expect(result.stderr).toBe('');
-  expect(result.status).toBe(0);
   const writesFile = join(state, 'writes');
   const writes = existsSync(writesFile) ? readFileSync(writesFile, 'utf8').trim().split('\n') : [];
-  return { log: result.stdout, writes };
+  return { log: result.stdout, stderr: result.stderr, status: result.status, writes };
 }
 
-const round = (n: number, at = `def${n}`) => ({
+function decide(repo: Repo, env: Record<string, string> = {}) {
+  const result = run(repo, env);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  return result;
+}
+
+const round = (n: number, at = String(n).repeat(40)) => ({
   user: bot,
   body: `Rework round ${n} of 3 for ${at}: the factory review has findings. Run: x`,
 });
@@ -127,6 +132,22 @@ describe('factory rework decision', () => {
     const comments = [round(1), round(2), { user: 'kjhickman', body: round(3).body }];
     const { writes } = decide({ review: 'failure', comments });
     expect(writes[1]).toContain('Rework round 3 of 3');
+  });
+
+  it("counts the Builder's own summaries as no rounds", () => {
+    const summary = { user: bot, body: 'Rework round 1: fixed finding 1.\n\nRework run: x' };
+    const { writes } = decide({ review: 'failure', comments: [round(1), summary] });
+    expect(writes[1]).toContain('Rework round 2 of 3');
+  });
+
+  it('refuses a cap that is not a whole number', () => {
+    const { status, stderr, writes } = run(
+      { review: 'failure', comments: [round(1), round(2), round(3)] },
+      { REWORK_CAP: '3 rounds' },
+    );
+    expect(status).not.toBe(0);
+    expect(stderr).toContain('REWORK_CAP');
+    expect(writes).toEqual([]);
   });
 
   it('hands the PR to a person after the cap', () => {
