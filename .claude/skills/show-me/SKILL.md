@@ -98,6 +98,6 @@ function expandSkill(command: string): string {
 
 ### Guidance
 
-Use one visual. Use two only when the change has two parts a reviewer must see separately, like a new command and the state it writes. Put each visual next to the sentence it supports, and keep the sentences to two or three in all.
+Give each part of the change that a reviewer must see its own visual, like a new command and the test setup it needed. Usually that's one, and never more than three. Show a part rather than describing it in prose. Put each visual next to the sentence it supports, and keep the sentences to three in all.
 
 Keep only the calls, files, commands, states, and boundaries a reviewer needs to judge the change. Use real names from the diff. A visual that repeats the diff line for line adds nothing, so show the shape around the change instead.
