@@ -111,6 +111,7 @@ jobs:
           github_token: ${{ github.token }}
           bot_name: ${{ steps.bot.outputs.name }}
           bot_id: ${{ steps.bot.outputs.id }}
+          allowed_bots: wasabi-factory
           plugin_marketplaces: ${{ steps.setup.outputs.marketplace }}
           plugins: pstack@pstack-claude
           claude_args: >-
