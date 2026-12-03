@@ -1,0 +1,207 @@
+name: Factory review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions: {}
+
+jobs:
+  start:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && (
+        (github.event.action != 'labeled' &&
+          startsWith(github.head_ref, 'factory/') &&
+          github.event.pull_request.user.login == 'wasabi-factory[bot]') ||
+        (github.event.action == 'labeled' &&
+          github.event.label.name == 'factory:review' &&
+          github.event.sender.login == github.repository_owner))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Mark the head as under review
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=pending -f context=factory/review -f description="Adversaries are reviewing" -f target_url="$RUN_URL" >/dev/null
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=factory:review' >/dev/null
+
+  review:
+    needs: start
+    concurrency:
+      group: factory-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      result: ${{ steps.claude.outputs.structured_output }}
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+
+      - name: Gather the PR's intent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body --jq '"# PR #\(env.PR): \(.title)\n\n\(.body)"'
+            for issue in $(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
+              printf '\n\n---\n\n# Issue #%s, which this PR closes\n\n' "$issue"
+              gh issue view "$issue" --repo "$GITHUB_REPOSITORY" --comments
+            done
+          } > "$RUNNER_TEMP/intent.md"
+
+      - uses: ./.github/factory/setup
+        id: setup
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          plugin_marketplaces: ${{ steps.setup.outputs.marketplace }}
+          plugins: pstack@pstack-claude
+          claude_args: >-
+            --model opus
+            --max-turns 200
+            --allowedTools Bash,Read,Edit,Write,Glob,Grep,Skill,Agent,Task,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet
+            --disallowedTools AskUserQuestion
+            --json-schema '{"type":"object","required":["verdict","summary","intent","findings","adversaries"],"properties":{"verdict":{"enum":["clean","changes"]},"summary":{"type":"string"},"intent":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["title","command","output","expected","adversaries"],"properties":{"title":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"command":{"type":"string"},"output":{"type":"string"},"expected":{"type":"string"},"adversaries":{"type":"array","items":{"type":"string"}}}}},"adversaries":{"type":"array","items":{"type":"object","required":["seat","model","outcome"],"properties":{"seat":{"type":"string"},"model":{"type":"string"},"outcome":{"type":"string"}}}}}}'
+          prompt: |
+            You are the Reviewer in wasabi-bot's software factory. Your goal: find what is provably broken in pull request #${{ env.PR }} before a maintainer reads it, so the Builder can fix it.
+
+            No human is watching this run and nobody will answer a question. Never ask one, never use the `loop` skill, and never leave work running for a later turn.
+
+            Run the `pstack:interrogate` skill with the Skill tool on this pull request:
+            - **Scope:** the PR's commits, `git diff $(git merge-base origin/${{ env.BASE_REF }} HEAD) HEAD`. You're checked out at the PR's head in `${{ github.workspace }}`.
+            - **Intent:** read `${{ runner.temp }}/intent.md`. It holds the PR's title and body and every issue the PR closes, with comments. That is the intent; don't ask about it. Read `AGENTS.md` for the repo's rules.
+            - **Adversaries:** interrogate starts one per entry on the `interrogate reviewers` line of your pstack model sheet, each in its own git worktree. Worktrees have no `node_modules`, so tell each adversary to run `ln -s ${{ github.workspace }}/node_modules node_modules` in its worktree first. They can run `npm test`, `npx vp test run <file>`, `npm run check` and their own scripts. There are no Discord, Cloudflare or OpenAI credentials here, so findings are proven with tests and scripts, not the live bot. If the Agent tool rejects a model, take interrogate's fallback and record it.
+            - **Wait** until every adversary has reported before you verify. Don't end your turn while one is still running.
+            - Verify each finding by rerunning its command, as interrogate says. Change nothing in the repo: interrogate reports, it never fixes.
+
+            Answer only through the structured output:
+            - `verdict`: `clean` when no finding survived verification, otherwise `changes`.
+            - `intent`: interrogate's restatement of the intent.
+            - `summary`: two or three sentences for the PR's author: what you checked and what you found.
+            - `findings`: one per verified finding. `path` and `line` locate the cause in the PR's head, on a line the PR added or changed when there is one. `command` is the exact command, `output` the lines of its output that show the failure, `expected` what the intent requires instead, and `adversaries` the seats that found it.
+            - `adversaries`: one per seat on the `interrogate reviewers` line, as written there: the `model` that actually ran (or the fallback), and its `outcome` (how many findings it reported and how many survived, or why it didn't run).
+
+      - name: Record the review's time and cost
+        if: always() && steps.claude.outputs.execution_file
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -r '.[] | select(.type == "result") | "Review of PR #\(env.PR): \(.duration_ms / 60000 | floor) min, \(.num_turns) turns, $\(.total_cost_usd) at API prices"' "$EXECUTION_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+          cp "$EXECUTION_FILE" "$RUNNER_TEMP/review-execution.json"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: factory-review-pr-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-execution.json
+          if-no-files-found: ignore
+
+  post:
+    needs: [start, review]
+    if: ${{ !cancelled() && needs.start.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+      issues: write
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      RESULT: ${{ needs.review.outputs.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: post-token
+        with:
+          app-id: ${{ vars.WASABI_AGENT_APP_ID }}
+          private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
+
+      - name: Post the review
+        id: post
+        env:
+          GH_TOKEN: ${{ steps.post-token.outputs.token }}
+        run: |
+          head=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "The PR moved on to $head; a newer review covers it."
+            echo "state=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          verdict=$(printf '%s' "$RESULT" | jq -r '.verdict // ""' 2>/dev/null || true)
+          if [ -z "$verdict" ]; then
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "The factory review of $HEAD_SHA didn't finish. Run: $RUN_URL"
+            echo "state=error" >> "$GITHUB_OUTPUT"
+            echo "description=The review didn't finish" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$RESULT" | jq --arg sha "$HEAD_SHA" --arg run "$RUN_URL" '
+            def clip: if length > 4000 then .[:4000] + "\n…" else . end;
+            def where: if .path then " (`\(.path)\(if .line then ":\(.line)" else "" end)`)" else "" end;
+            def repro: "~~~~console\n$ \(.command)\n\(.output | clip)\n~~~~\n\nExpected: \(.expected)\n\nFound by: \(.adversaries | join(", "))";
+            {
+              commit_id: $sha,
+              event: "COMMENT",
+              body: ([
+                "## Factory review: \(if (.findings | length) == 0 then "clean" else "\(.findings | length) finding(s)" end)",
+                "**Intent.** \(.intent)",
+                .summary,
+                (.findings | to_entries[] | "### \(.key + 1). \(.value.title)\(.value | where)\n\n<details><summary>Repro</summary>\n\n\(.value | repro)\n\n</details>"),
+                "<sub>Adversaries: \(.adversaries | map("\(.seat) → \(.model): \(.outcome)") | join("; ")). Run: \($run)</sub>"
+              ] | join("\n\n")),
+              comments: [.findings[] | select(.path and .line) | {path, line, side: "RIGHT", body: "**\(.title)**\n\n\(repro)"}]
+            }' > "$RUNNER_TEMP/review.json"
+          if ! gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --input "$RUNNER_TEMP/review.json" >/dev/null; then
+            echo "::warning::Inline comments were rejected; posting the review without them."
+            jq '.comments = []' "$RUNNER_TEMP/review.json" | gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --input - >/dev/null
+          fi
+          count=$(printf '%s' "$RESULT" | jq '.findings | length')
+          if [ "$count" -eq 0 ]; then
+            echo "state=success" >> "$GITHUB_OUTPUT"
+            echo "description=No verified findings" >> "$GITHUB_OUTPUT"
+          else
+            echo "state=failure" >> "$GITHUB_OUTPUT"
+            echo "description=$count verified finding(s)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Record the verdict on the head
+        if: steps.post.outputs.state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.post.outputs.state }}
+          DESCRIPTION: ${{ steps.post.outputs.description }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state="$STATE" -f context=factory/review -f description="$DESCRIPTION" -f target_url="$RUN_URL" >/dev/null
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/factory:review" >/dev/null || true
