@@ -1,0 +1,251 @@
+name: Factory gate
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, ready_for_review, closed]
+  workflow_run:
+    workflows: [CI, Factory review]
+    types: [completed]
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Factory PR to evaluate
+        required: true
+      publish:
+        description: Post the status and comment, and assess the risk (otherwise only log the call)
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  PR: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+  PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  gate:
+    if: >-
+      (github.event_name == 'pull_request' &&
+        github.event.action != 'closed' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.head_ref, 'factory/')) ||
+      (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'factory/') &&
+        github.event.workflow_run.pull_requests[0].number) ||
+      github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: factory-gate-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      statuses: write
+      issues: write
+      pull-requests: write
+    outputs:
+      needs_risk: ${{ steps.gate.outputs.needs_risk }}
+      sha: ${{ steps.gate.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/factory
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - name: Decide on the PR's head
+        id: gate
+        run: |
+          flags=()
+          [ "$PUBLISH" = true ] && flags+=(--publish)
+          node .github/factory/gate.ts evaluate "$PR" "${flags[@]}"
+
+  risk:
+    needs: gate
+    if: needs.gate.outputs.needs_risk == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      result: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+
+      - uses: ./.github/factory/setup
+        id: setup
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: wasabi-factory
+          restrict_untrusted_prs: 'false'
+          plugin_marketplaces: ${{ steps.setup.outputs.marketplace }}
+          plugins: pstack@pstack-claude
+          claude_args: >-
+            --model opus
+            --max-turns 150
+            --allowedTools Bash,Read,Edit,Write,Glob,Grep,Skill,Agent,Task,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet
+            --disallowedTools AskUserQuestion
+            --json-schema '{"type":"object","required":["level","reasons","summary","report"],"properties":{"level":{"enum":["low","medium","high"]},"reasons":{"type":"array","items":{"type":"string"}},"summary":{"type":"string"},"report":{"type":"string"}}}'
+          prompt: |
+            You assess risk for the Gate in wasabi-bot's software factory. Your goal: say how likely pull request #${{ env.PR }} is to break something beyond its own diff, so the Gate can decide whether it would be safe to merge with no human.
+
+            No human is watching this run and nobody will answer a question. Never ask one, never use the `loop` skill, and never leave work running for a later turn. You may write scratch tests and scripts to prove a fact; nothing you change here is kept.
+
+            Run the `pstack:blast-radius` skill with the Skill tool on the PR's commits:
+            - You're checked out at the PR's head, `${{ needs.gate.outputs.sha }}`, in `${{ github.workspace }}`. BASE is `$(git merge-base origin/main HEAD)` and HEAD is `HEAD`.
+            - Read `AGENTS.md` for the repo. There are no Discord, Cloudflare or OpenAI credentials here, so run tests and scripts (`npx vp test run <file>`, `npm test`, `node -e`) as the evidence.
+            - The size limits and the paths that always hold a PR have already passed, as have CI and the factory review. Your job is what those can't see: consumers of the changed code that the tests don't cover.
+
+            Map the skill's report to one level:
+            - `high`: it confirmed a risk it judges likely, or confirmed any risk that would take the bot offline, lose stored data, break a deploy, or send wrong replies in Discord.
+            - `medium`: it found a risk it could neither prove nor rule out by running code, or it couldn't run the test that would check a fact the change's safety rests on.
+            - `low`: it checked every fact the change's safety rests on by running code, and no confirmed risk remains.
+
+            Answer only through the structured output:
+            - `level`: the level above.
+            - `reasons`: one short line per fact or risk that set the level, each with its evidence (the command you ran and what it showed).
+            - `summary`: one sentence under 120 characters that says why the level is what it is.
+            - `report`: the skill's full report in markdown.
+
+      - name: Publish the report in the run summary
+        if: always() && steps.claude.outputs.structured_output
+        env:
+          RESULT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          printf '%s' "$RESULT" | jq -r '"## Blast radius: \(.level)\n\n\(.summary)\n\n\(.reasons | map("- " + .) | join("\n"))\n\n\(.report)"' >> "$GITHUB_STEP_SUMMARY"
+
+  record-risk:
+    needs: [gate, risk]
+    if: always() && needs.gate.outputs.needs_risk == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RISK_RESULT: ${{ needs.risk.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/factory
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - name: Record the risk on the assessed commit
+        run: node .github/factory/gate.ts record-risk "${{ needs.gate.outputs.sha }}" --publish
+
+  regate:
+    needs: [gate, record-risk]
+    if: always() && needs.record-risk.result == 'success'
+    concurrency:
+      group: factory-gate-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      statuses: write
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/factory
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - name: Decide again with the risk recorded
+        run: node .github/factory/gate.ts evaluate "$PR" --publish
+
+  log:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'factory/')
+    concurrency:
+      group: factory-gate-log
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+      issues: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GATE_LOG_ISSUE: 23
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/factory
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - name: Log the Gate's last call against the outcome
+        run: node .github/factory/gate.ts log "$PR" --publish
+
+  followups:
+    if: github.event_name == 'schedule'
+    concurrency:
+      group: factory-gate-log
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GATE_LOG_ISSUE: 23
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/factory
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - name: Record reverts and mentions a week after each merge
+        run: node .github/factory/gate.ts followups --publish
