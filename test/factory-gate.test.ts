@@ -2,10 +2,18 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   decide,
   factsFrom,
+  followupsDue,
+  followupsFor,
   gateComment,
   gateReport,
   gateStatus,
+  logEntry,
+  logEntryFrom,
+  logIssueIn,
   riskStatus,
+  statusFrom,
+  type Activity,
+  type LogEntry,
   type Decision,
   type Raw,
   type RawCheckRun,
@@ -610,5 +618,264 @@ describe('riskStatus', () => {
       state: 'error',
       description: "The risk assessment didn't finish",
     });
+  });
+});
+
+describe('logEntry', () => {
+  const closedAt = '2026-12-04T09:00:00Z';
+  const subjects = ['let /choose pick several options', 'test /choose with repeats'];
+
+  it('records a merged factory PR and leaves its follow-ups to check later', () => {
+    const facts = factsFrom(github({ pull: { state: 'closed', merged: true } }), now);
+    const gate = status('factory/gate', 'success', 'Would merge: every input passes');
+    expect(
+      logEntry({
+        facts,
+        gate: statusFrom([gate], 'factory/gate', now),
+        merged: true,
+        closedAt,
+        title: 'let /choose pick several different options',
+        subjects,
+      }),
+    ).toEqual({
+      pr: 20,
+      issue: 19,
+      title: 'let /choose pick several different options',
+      head: sha,
+      gate: { call: 'merge', description: 'Would merge: every input passes' },
+      outcome: 'merged',
+      closed_at: closedAt,
+      subjects,
+      followups: null,
+    });
+  });
+
+  it('records a PR closed without merging with no follow-ups to check', () => {
+    const facts = factsFrom(
+      github({
+        pull: { state: 'closed', head: { ref: 'radio-fix', sha, repo: passing.pull.head.repo } },
+        issue: null,
+      }),
+      now,
+    );
+    expect(
+      logEntry({
+        facts,
+        gate: statusFrom([], 'factory/gate', now),
+        merged: false,
+        closedAt,
+        title: 'fix the radio',
+        subjects: ['fix the radio'],
+      }),
+    ).toMatchObject({
+      pr: 20,
+      issue: null,
+      gate: { call: 'none', description: '' },
+      outcome: 'closed',
+      followups: [],
+    });
+  });
+
+  it.each([
+    { state: 'success', call: 'merge' },
+    { state: 'failure', call: 'hold' },
+    { state: 'pending', call: 'wait' },
+  ] as const)('records a $state gate status as a $call call', ({ state, call }) => {
+    const gate = statusFrom([status('factory/gate', state, 'the call')], 'factory/gate', now);
+    const entry = logEntry({
+      facts: factsFrom(github(), now),
+      gate,
+      merged: true,
+      closedAt,
+      title: 't',
+      subjects,
+    });
+    expect(entry.gate).toEqual({ call, description: 'the call' });
+  });
+});
+
+describe('followupsFor', () => {
+  const entry: LogEntry = {
+    pr: 20,
+    issue: 19,
+    title: 'let /choose pick several different options',
+    head: sha,
+    gate: { call: 'merge', description: 'Would merge: every input passes' },
+    outcome: 'merged',
+    closed_at: '2026-12-04T09:00:00Z',
+    subjects: ['let /choose pick several options', 'revert the old /choose limit'],
+    followups: null,
+  };
+
+  function commit(message: string, id = 'a') {
+    return {
+      sha: id.repeat(40),
+      message,
+      html_url: `https://github.com/kjhickman/wasabi-bot/commit/${id.repeat(40)}`,
+    };
+  }
+
+  function item(number: number, title: string, body: string | null, created_at: string) {
+    return {
+      number,
+      title,
+      body,
+      created_at,
+      html_url: `https://github.com/kjhickman/wasabi-bot/issues/${number}`,
+    };
+  }
+
+  const none: Activity = { commits: [], items: [] };
+
+  it("finds a revert of one of the PR's commits", () => {
+    const revert = commit(
+      'Revert "let /choose pick several options"\n\nThis reverts commit 1.',
+      'b',
+    );
+    expect(followupsFor(entry, { ...none, commits: [revert] })).toEqual([
+      {
+        kind: 'revert',
+        ref: 'bbbbbbb',
+        title: 'Revert "let /choose pick several options"',
+        url: revert.html_url,
+      },
+    ]);
+  });
+
+  it.each([
+    { why: "the PR's own commit says revert", message: 'revert the old /choose limit' },
+    { why: 'a revert names another change', message: 'Revert "add /roll"' },
+    {
+      why: "a fix names the PR's commit without reverting it",
+      message: 'fix let /choose pick several options',
+    },
+    {
+      why: 'only the body mentions a revert',
+      message: 'tidy /choose\n\nrevert let /choose pick several options',
+    },
+  ])('ignores a commit when $why', ({ message }) => {
+    expect(followupsFor(entry, { ...none, commits: [commit(message)] })).toEqual([]);
+  });
+
+  it.each([
+    { why: 'its title', title: 'Fix /choose after #20', body: null },
+    { why: 'its body', title: '/choose repeats options', body: 'Broke in #20.' },
+    {
+      why: 'the PR URL',
+      title: '/choose repeats options',
+      body: 'See https://github.com/kjhickman/wasabi-bot/pull/20 for the change.',
+    },
+  ])('finds an issue that mentions the PR in $why within a week', ({ title, body }) => {
+    const followup = item(23, title, body, '2026-12-08T10:00:00Z');
+    expect(followupsFor(entry, { ...none, items: [followup] })).toEqual([
+      { kind: 'mention', ref: '#23', title, url: followup.html_url },
+    ]);
+  });
+
+  it.each([
+    {
+      why: 'it names a longer number',
+      number: 23,
+      text: 'Broke in #201.',
+      created: '2026-12-05T00:00:00Z',
+    },
+    {
+      why: 'it links a longer PR number',
+      number: 23,
+      text: 'see /pull/203',
+      created: '2026-12-05T00:00:00Z',
+    },
+    {
+      why: 'it came before the PR closed',
+      number: 18,
+      text: 'Blocks #20.',
+      created: '2026-12-04T08:59:00Z',
+    },
+    {
+      why: 'it came over a week later',
+      number: 30,
+      text: 'Since #20.',
+      created: '2026-12-11T09:00:01Z',
+    },
+    {
+      why: 'it is the PR itself',
+      number: 20,
+      text: 'Follows #20.',
+      created: '2026-12-05T00:00:00Z',
+    },
+  ])('ignores an item when $why', ({ number, text, created }) => {
+    expect(
+      followupsFor(entry, { ...none, items: [item(number, 'an issue', text, created)] }),
+    ).toEqual([]);
+  });
+});
+
+describe('followupsDue', () => {
+  const merged: LogEntry = {
+    pr: 20,
+    issue: 19,
+    title: 't',
+    head: sha,
+    gate: { call: 'merge', description: '' },
+    outcome: 'merged',
+    closed_at: '2026-11-26T12:00:00Z',
+    subjects: [],
+    followups: null,
+  };
+
+  it('is due once a merged PR has been closed for a week', () => {
+    expect(followupsDue(merged, now)).toBe(true);
+  });
+
+  it.each([
+    { why: 'the week is not over', entry: { ...merged, closed_at: '2026-11-26T12:00:01Z' } },
+    { why: 'the PR was closed without merging', entry: { ...merged, outcome: 'closed' as const } },
+    { why: 'its follow-ups are recorded', entry: { ...merged, followups: [] } },
+  ])('is not due when $why', ({ entry }) => {
+    expect(followupsDue(entry, now)).toBe(false);
+  });
+});
+
+describe('the log issue', () => {
+  it('reads back an entry the log wrote as one JSON line', () => {
+    const entry = logEntry({
+      facts: factsFrom(github(), now),
+      gate: statusFrom([], 'factory/gate', now),
+      merged: true,
+      closedAt: '2026-12-04T09:00:00Z',
+      title: 't',
+      subjects: ['s'],
+    });
+    const body = JSON.stringify(entry);
+    expect(body).not.toContain('\n');
+    expect(logEntryFrom(body)).toEqual(entry);
+  });
+
+  it.each(['Gate is live.', '{"pr":"20"}', '[1]', 'null'])('ignores the comment %s', (body) => {
+    expect(logEntryFrom(body)).toBeNull();
+  });
+
+  it('finds the open log issue the owner opened', () => {
+    const log = { number: 31, title: 'Gate shadow log', user: { login: 'kjhickman' } };
+    expect(
+      logIssueIn(
+        [
+          { number: 29, title: 'Gate shadow log', user: { login: 'octocat' } },
+          { number: 30, title: 'Gate shadow log', user: { login: 'kjhickman' }, pull_request: {} },
+          { number: 28, title: 'Gate shadow log (old)', user: { login: 'kjhickman' } },
+          log,
+        ],
+        'kjhickman',
+      ),
+    ).toBe(31);
+  });
+
+  it('finds no log issue when the owner has not opened one', () => {
+    expect(
+      logIssueIn(
+        [{ number: 29, title: 'Gate shadow log', user: { login: 'octocat' } }],
+        'kjhickman',
+      ),
+    ).toBeNull();
   });
 });
