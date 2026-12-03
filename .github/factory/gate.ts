@@ -271,3 +271,94 @@ export function decide(facts: Facts): Decision {
       : 'merge';
   return { verdict, needsRisk, inputs };
 }
+
+export const GATE_MARKER = '<!-- factory-gate -->';
+const DESCRIPTION_LIMIT = 140;
+
+export type StatusWrite = {
+  state: 'success' | 'failure' | 'error' | 'pending';
+  description: string;
+};
+
+function clip(text: string) {
+  return text.length > DESCRIPTION_LIMIT ? `${text.slice(0, DESCRIPTION_LIMIT - 1)}…` : text;
+}
+
+function namesWith(decision: Decision, outcome: Outcome) {
+  return decision.inputs
+    .filter((input) => input.outcome === outcome)
+    .map(({ name }) => name)
+    .join(', ');
+}
+
+export function gateStatus(decision: Decision): StatusWrite {
+  switch (decision.verdict) {
+    case 'merge':
+      return { state: 'success', description: 'Would merge: every input passes' };
+    case 'hold':
+      return { state: 'failure', description: clip(`Would hold: ${namesWith(decision, 'hold')}`) };
+    case 'wait':
+      return { state: 'pending', description: clip(`Waiting on ${namesWith(decision, 'wait')}`) };
+  }
+}
+
+const headings = {
+  merge: 'would merge',
+  hold: 'would hold',
+  wait: 'waiting',
+} satisfies Record<Verdict, string>;
+
+const marks = { pass: '✅', hold: '🛑', wait: '⏳', skip: '➖' } satisfies Record<Outcome, string>;
+
+function cell(text: string) {
+  return text.replaceAll('|', '\\|').replace(/\s*\n\s*/g, ' ');
+}
+
+export function gateComment(decision: Decision, facts: Facts, runUrl: string | null): string {
+  const rows = decision.inputs.map(({ name, outcome, reason }) => {
+    const link = name === 'risk' && facts.risk.url ? ` ([assessment](${facts.risk.url}))` : '';
+    return `| ${marks[outcome]} | ${name} | ${cell(reason)}${link} |`;
+  });
+  return [
+    GATE_MARKER,
+    `## Factory gate (shadow): ${headings[decision.verdict]}`,
+    '',
+    `At \`${facts.sha.slice(0, 7)}\`. The Gate is in shadow mode, so it only reports and Kyle still merges by hand.`,
+    '',
+    '| | Input | Reason |',
+    '| --- | --- | --- |',
+    ...rows,
+    '',
+    runUrl ? `Evaluated by [this run](${runUrl}).` : 'Evaluated locally.',
+  ].join('\n');
+}
+
+export function gateReport(decision: Decision, facts: Facts): string {
+  return [
+    `PR #${facts.pr} at ${facts.sha.slice(0, 7)}:`,
+    ...decision.inputs.map(({ name, outcome, reason }) => `${name}: ${outcome}, ${reason}`),
+    `verdict: ${decision.verdict}`,
+  ].join('\n');
+}
+
+const riskStates = {
+  low: 'success',
+  medium: 'failure',
+  high: 'failure',
+} as const satisfies Record<string, StatusWrite['state']>;
+
+function isRiskLevel(value: unknown): value is keyof typeof riskStates {
+  return value === 'low' || value === 'medium' || value === 'high';
+}
+
+export function riskStatus(result: unknown): StatusWrite {
+  const { level, reasons, summary } =
+    typeof result === 'object' && result !== null ? (result as Record<string, unknown>) : {};
+  const wellFormed =
+    isRiskLevel(level) &&
+    typeof summary === 'string' &&
+    Array.isArray(reasons) &&
+    reasons.every((reason) => typeof reason === 'string');
+  if (!wellFormed) return { state: 'error', description: "The risk assessment didn't finish" };
+  return { state: riskStates[level], description: clip(`${level}: ${summary}`) };
+}
