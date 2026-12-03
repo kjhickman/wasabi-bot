@@ -184,11 +184,31 @@ jobs:
 
             ## Finish
             Answer only through the structured output:
-            - `ready`: your commits resolve the issue. Give `pr_title` (a one-line lowercase summary) and `pr_body` in Markdown that a reviewer reads in a minute:
-              - `## Why`: the goal in a sentence or two.
-              - `## What`: one visual of the change, made with the `show-me` skill, and at most three sentences for what the visual can't show.
-              - `## Proof`, folded in `<details><summary>Proof</summary>` and `</details>` with a blank line after the summary: the commands you ran and the Discord transcript lines that show it working.
-              - `Closes #${{ env.ISSUE }}` last.
+            - `ready`: your commits resolve the issue. Give `pr_title` (a one-line lowercase summary) and `pr_body`, Markdown that a reviewer reads in a minute, in exactly this shape:
+              ```markdown
+              ## Why
+
+              <the goal in one or two sentences>
+
+              ## What
+
+              <a visual made with the show-me skill>
+
+              <at most three sentences in all, each next to the visual it supports>
+
+              ## Proof
+
+              <details>
+              <summary>Commands and Discord transcript</summary>
+
+              <the commands you ran and the Discord transcript lines that show it working>
+
+              </details>
+
+              Closes #${{ env.ISSUE }}
+              ```
+              - In `## What`, give each part of the change that a reviewer must see its own visual. Usually that's one, and never more than three. Supporting changes the main change needed, such as test setup, build config or a new verify journey, count as a part. Show a part rather than describing it in prose. Use the sentences for what no visual can show.
+              - Keep the `## Proof` heading. The `<details>` block goes under it and doesn't replace it.
               - Leave out risk, reversibility and size. The Gate's comment on the PR reports them.
             - `blocked`: the issue is too ambiguous to build, or needs a decision only the maintainer can make. Give `question`: one specific question with your recommended answer. Commit any useful work first; it's kept for the next run.
             - `failed`: you can't finish for another reason.
