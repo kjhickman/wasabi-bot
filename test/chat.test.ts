@@ -209,6 +209,22 @@ describe('replyToMessage', () => {
     });
   });
 
+  it("hides its own used-command notes from the model so it can't claim a command it never ran", async () => {
+    historyResponse = Response.json([
+      { id: '4', author: bot, content: '-# used /imagine', mentions: [] },
+      { id: '3', author: bot, content: 'Stopped the radio.\n-# used /radio stop', mentions: [] },
+      { id: '2', author: kyle, content: `<@${BOT_ID}> stop the radio`, mentions: [bot] },
+    ]);
+
+    await replyToMessage(mention, options());
+
+    expect(requests()[0]!.input).toEqual([
+      { role: 'user', content: 'Kyle: @WasabiBot stop the radio' },
+      { role: 'assistant', content: 'Stopped the radio.' },
+      { role: 'user', content: 'Kyle: @WasabiBot what should we play?' },
+    ]);
+  });
+
   it('posts a text-only reply as JSON rather than multipart', async () => {
     await replyToMessage(mention, options());
 
