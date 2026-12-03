@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  actionsFor,
+  autoMergeFrom,
   decide,
   doorStatus,
   factsFrom,
@@ -13,7 +15,10 @@ import {
   logIssueFault,
   riskStatus,
   statusFrom,
+  tidyActions,
+  type Action,
   type Activity,
+  type AutoMerge,
   type LogEntry,
   type Decision,
   type Raw,
@@ -62,7 +67,7 @@ const passing: Raw = {
     { filename: 'test/tools.test.ts' },
     { filename: 'test/fixtures/builders.ts' },
   ],
-  issue: { number: 19, user: { login: 'kjhickman' } },
+  issue: { number: 19, user: { login: 'kjhickman' }, labels: [] },
   checkRuns: [run('verify', 'success', 11), run('discord-e2e', 'success', 12)],
   statuses: [
     status('factory/risk', 'success', 'low: one command and its tests'),
@@ -94,12 +99,40 @@ function input(result: Decision, name: string) {
 const reviewPassed = status('factory/review', 'success', 'No findings');
 const riskLow = status('factory/risk', 'success', 'low: one command and its tests');
 const doorTwoWay = status('factory/door', 'success', 'two-way: reverting restores the old /choose');
+const reviewFindings = status('factory/review', 'failure', '2 verified finding(s)');
+const heldPath = { filename: 'package.json' };
+
+function labeled(...names: string[]): RawIssue {
+  return { number: 19, user: { login: 'kjhickman' }, labels: names.map((name) => ({ name })) };
+}
+
+describe('factsFrom', () => {
+  it("carries the issue's label names", () => {
+    expect(
+      factsFrom(github({ issue: labeled('factory:working', 'enhancement') }), now).issue,
+    ).toEqual({ number: 19, author: 'kjhickman', labels: ['factory:working', 'enhancement'] });
+  });
+});
+
+describe('autoMergeFrom', () => {
+  it('turns auto-merge on for exactly "on"', () => {
+    expect(autoMergeFrom('on')).toBe('on');
+  });
+
+  it.each([undefined, '', 'off', 'ON', 'On', ' on', 'on ', 'true', '1'])(
+    'keeps shadow mode for %j',
+    (value) => {
+      expect(autoMergeFrom(value)).toBe('off');
+    },
+  );
+});
 
 describe('decide', () => {
   it('would merge a small factory PR when every input passes', () => {
     expect(decision()).toEqual({
       verdict: 'merge',
       needsRisk: false,
+      needsHuman: false,
       inputs: [
         {
           name: 'origin',
@@ -153,7 +186,7 @@ describe('decide', () => {
     },
     {
       why: 'someone other than the owner opened its issue',
-      change: { issue: { number: 19, user: { login: 'octocat' } } },
+      change: { issue: { number: 19, user: { login: 'octocat' }, labels: [] } },
       reason: 'issue #19 was opened by octocat, not kjhickman',
     },
     {
@@ -568,11 +601,68 @@ describe('decide', () => {
       reason: 'assessed with the risk',
     });
   });
+
+  it.each<{ why: string; change: Change; needsHuman: boolean }>([
+    { why: 'the origin holds', change: { pull: { user: { login: 'octocat' } } }, needsHuman: true },
+    { why: 'the size holds', change: { pull: { additions: 500 } }, needsHuman: true },
+    { why: 'it touches a held path', change: { files: [heldPath] }, needsHuman: true },
+    {
+      why: 'the risk holds',
+      change: {
+        statuses: [status('factory/risk', 'failure', 'high: drops the lock'), reviewPassed],
+      },
+      needsHuman: true,
+    },
+    {
+      why: 'the door holds',
+      change: {
+        statuses: [
+          riskLow,
+          status('factory/door', 'failure', 'one-way: drops a table'),
+          reviewPassed,
+        ],
+      },
+      needsHuman: true,
+    },
+    {
+      why: 'verify failed',
+      change: { checkRuns: [run('verify', 'failure', 1), run('discord-e2e', 'success', 2)] },
+      needsHuman: false,
+    },
+    {
+      why: 'discord-e2e failed',
+      change: { checkRuns: [run('verify', 'success', 1), run('discord-e2e', 'failure', 2)] },
+      needsHuman: false,
+    },
+    { why: 'the review has findings', change: { statuses: [reviewFindings] }, needsHuman: false },
+    {
+      why: "the review errored, which rework doesn't answer",
+      change: { statuses: [status('factory/review', 'error', "The review didn't finish")] },
+      needsHuman: true,
+    },
+    {
+      why: "a check was skipped, which rework doesn't answer",
+      change: { checkRuns: [run('verify', 'skipped', 1), run('discord-e2e', 'success', 2)] },
+      needsHuman: true,
+    },
+    {
+      why: 'a check timed out',
+      change: { checkRuns: [run('verify', 'success', 1), run('discord-e2e', 'timed_out', 2)] },
+      needsHuman: false,
+    },
+    {
+      why: 'the review has findings and it touches a held path',
+      change: { files: [heldPath], statuses: [reviewFindings] },
+      needsHuman: true,
+    },
+  ])('needs a person ($needsHuman) when $why', ({ change, needsHuman }) => {
+    expect(decision(change)).toMatchObject({ verdict: 'hold', needsHuman });
+  });
 });
 
 describe('gateStatus', () => {
   it('reports a merge as success', () => {
-    expect(gateStatus(decision())).toEqual({
+    expect(gateStatus(decision(), 'off')).toEqual({
       state: 'success',
       description: 'Would merge: every input passes',
     });
@@ -583,7 +673,7 @@ describe('gateStatus', () => {
       files: [{ filename: 'package.json' }],
       checkRuns: [run('verify', 'failure', 1), run('discord-e2e', 'success', 2)],
     });
-    expect(gateStatus(result)).toEqual({
+    expect(gateStatus(result, 'off')).toEqual({
       state: 'failure',
       description: 'Would hold: paths, verify',
     });
@@ -591,7 +681,7 @@ describe('gateStatus', () => {
 
   it('reports a wait as pending, naming the inputs it waits on', () => {
     const result = decision({ checkRuns: [run('verify', null, 1)], statuses: [] });
-    expect(gateStatus(result)).toEqual({
+    expect(gateStatus(result, 'off')).toEqual({
       state: 'pending',
       description: 'Waiting on verify, discord-e2e, review, risk, door',
     });
@@ -603,9 +693,38 @@ describe('gateStatus', () => {
       outcome: 'hold' as const,
       reason: 'held',
     }));
-    const { description } = gateStatus({ verdict: 'hold', needsRisk: false, inputs });
+    const { description } = gateStatus(
+      { verdict: 'hold', needsRisk: false, needsHuman: false, inputs },
+      'off',
+    );
     expect(description).toHaveLength(140);
     expect(description).toMatch(/^Would hold: input-0, input-1, .*…$/);
+  });
+
+  it.each<{ verdict: string; change: Change; expected: object }>([
+    {
+      verdict: 'merge',
+      change: {},
+      expected: { state: 'success', description: 'Merging: every input passes' },
+    },
+    {
+      verdict: 'hold',
+      change: {
+        files: [heldPath],
+        checkRuns: [run('verify', 'failure', 1), run('discord-e2e', 'success', 2)],
+      },
+      expected: { state: 'failure', description: 'Holding: paths, verify' },
+    },
+    {
+      verdict: 'wait',
+      change: { checkRuns: [run('verify', null, 1)], statuses: [] },
+      expected: {
+        state: 'pending',
+        description: 'Waiting on verify, discord-e2e, review, risk, door',
+      },
+    },
+  ])('reports a $verdict in the present tense when auto-merge is on', ({ change, expected }) => {
+    expect(gateStatus(decision(change), 'on')).toEqual(expected);
   });
 });
 
@@ -624,7 +743,12 @@ describe('gateComment', () => {
       now,
     );
     expect(
-      gateComment(decide(facts), facts, 'https://github.com/kjhickman/wasabi-bot/actions/runs/9'),
+      gateComment(
+        decide(facts),
+        facts,
+        'off',
+        'https://github.com/kjhickman/wasabi-bot/actions/runs/9',
+      ),
     ).toBe(`<!-- factory-gate -->
 ## Factory gate (shadow): would hold
 
@@ -665,15 +789,47 @@ Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).
     'heads a $verdict with "$heading" and ends at the table without a run',
     ({ change, heading }) => {
       const facts = factsFrom(github(change), now);
-      const lines = gateComment(decide(facts), facts, null).split('\n');
+      const lines = gateComment(decide(facts), facts, 'off', null).split('\n');
       expect(lines.slice(0, 2)).toEqual(['<!-- factory-gate -->', heading]);
       expect(lines.at(-1)).toBe('</details>');
     },
   );
 
+  it.each<{ why: string; change: Change; heading: string; next: string }>([
+    {
+      why: 'every input passes',
+      change: {},
+      heading: '## Factory gate: merging',
+      next: 'Auto-merge is on, so the Gate is merging this head into `main` now.',
+    },
+    {
+      why: 'it touches a held path',
+      change: { files: [heldPath] },
+      heading: '## Factory gate: holding',
+      next: 'Auto-merge is on, but only a person can clear this hold, so the issue gets `factory:needs-human`.',
+    },
+    {
+      why: 'the review has findings',
+      change: { statuses: [reviewFindings] },
+      heading: '## Factory gate: holding',
+      next: 'Auto-merge is on, and the rework loop answers this hold before the Gate decides again.',
+    },
+    {
+      why: 'CI is running',
+      change: { checkRuns: [run('verify', null, 1)] },
+      heading: '## Factory gate: waiting',
+      next: 'Auto-merge is on, so the Gate merges the PR once every input passes.',
+    },
+  ])('says what happens next with auto-merge on when $why', ({ change, heading, next }) => {
+    const facts = factsFrom(github(change), now);
+    const comment = gateComment(decide(facts), facts, 'on', null);
+    expect(comment.split('\n').slice(0, 2)).toEqual(['<!-- factory-gate -->', heading]);
+    expect(comment).toContain(`\nAt \`27e29df\`. ${next}\n`);
+  });
+
   function bullets(change: Change) {
     const facts = factsFrom(github(change), now);
-    return gateComment(decide(facts), facts, null)
+    return gateComment(decide(facts), facts, 'off', null)
       .split('\n')
       .filter((line) => line.startsWith('- **'));
   }
@@ -726,7 +882,7 @@ Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).
       github({ pull: { additions: 1, deletions: 0, changed_files: 1 } }),
       now,
     );
-    const comment = gateComment(decide(facts), facts, null);
+    const comment = gateComment(decide(facts), facts, 'off', null);
     expect(comment).toContain('\n- **Size** 1 changed line in 1 file\n');
     expect(comment).toContain('| ✅ | size | 1 changed line (limit 400), 1 file (limit 15) |');
   });
@@ -746,6 +902,132 @@ review: pass, passed: "No findings"
 risk: wait, assessing the blast radius
 door: wait, assessed with the risk
 verdict: wait`);
+  });
+});
+
+describe('actionsFor', () => {
+  const addSafe: Action = { kind: 'add-label', issue: 19, label: 'factory:safe' };
+  const removeSafe: Action = { kind: 'remove-label', issue: 19, label: 'factory:safe' };
+  const addNeedsHuman: Action = { kind: 'add-label', issue: 19, label: 'factory:needs-human' };
+  const merge: Action = { kind: 'merge', pr: 20, sha };
+  const ciRunning = [run('verify', null, 1)];
+
+  it.each<{ does: string; why: string; mode: AutoMerge; change: Change; actions: Action[] }>([
+    {
+      does: 'labels the issue safe, then merges the head it judged',
+      why: 'auto-merge is on and every input passes',
+      mode: 'on',
+      change: {},
+      actions: [addSafe, merge],
+    },
+    {
+      does: 'only merges',
+      why: 'the issue is already labeled safe',
+      mode: 'on',
+      change: { issue: labeled('factory:safe') },
+      actions: [merge],
+    },
+    {
+      does: 'removes a stale safe label',
+      why: 'it waits on CI',
+      mode: 'on',
+      change: { issue: labeled('factory:safe'), checkRuns: ciRunning },
+      actions: [removeSafe],
+    },
+    {
+      does: 'swaps safe for needs-human',
+      why: 'it touches a held path',
+      mode: 'on',
+      change: { files: [heldPath], issue: labeled('factory:working', 'factory:safe') },
+      actions: [removeSafe, addNeedsHuman],
+    },
+    {
+      does: 'removes a stale safe label without asking for a person',
+      why: 'only the review holds',
+      mode: 'on',
+      change: { statuses: [reviewFindings], issue: labeled('factory:safe') },
+      actions: [removeSafe],
+    },
+    {
+      does: 'does nothing',
+      why: 'the issue already needs a person',
+      mode: 'on',
+      change: { files: [heldPath], issue: labeled('factory:needs-human') },
+      actions: [],
+    },
+    {
+      does: 'leaves needs-human in place',
+      why: 'rework handed the issue to a person and the review still holds',
+      mode: 'on',
+      change: { statuses: [reviewFindings], issue: labeled('factory:needs-human') },
+      actions: [],
+    },
+    {
+      does: 'does nothing',
+      why: 'auto-merge is off and every input passes',
+      mode: 'off',
+      change: {},
+      actions: [],
+    },
+    {
+      does: 'does nothing',
+      why: 'auto-merge is off and it touches a held path',
+      mode: 'off',
+      change: { files: [heldPath] },
+      actions: [],
+    },
+    {
+      does: 'removes a stale safe label',
+      why: 'auto-merge is off',
+      mode: 'off',
+      change: { issue: labeled('factory:safe') },
+      actions: [removeSafe],
+    },
+    {
+      does: 'labels nothing',
+      why: 'the branch names no issue',
+      mode: 'on',
+      change: {
+        pull: { head: { ref: 'factory/radio-fix', sha, repo: passing.pull.head.repo } },
+        issue: null,
+      },
+      actions: [],
+    },
+  ])('$does when $why', ({ mode, change, actions }) => {
+    const facts = factsFrom(github(change), now);
+    expect(actionsFor(decide(facts), facts, mode)).toEqual(actions);
+  });
+});
+
+describe('tidyActions', () => {
+  const merged = { state: 'closed' as const, merged: true };
+
+  it('removes every factory label left on the issue once its PR merges', () => {
+    const raw = github({
+      pull: merged,
+      issue: labeled('factory:safe', 'enhancement', 'factory:working'),
+    });
+    expect(tidyActions(raw)).toEqual([
+      { kind: 'remove-label', issue: 19, label: 'factory:safe' },
+      { kind: 'remove-label', issue: 19, label: 'factory:working' },
+    ]);
+  });
+
+  it.each<{ why: string; change: Change }>([
+    {
+      why: 'the PR closed without merging',
+      change: { pull: { state: 'closed' }, issue: labeled('factory:safe') },
+    },
+    {
+      why: 'the branch names no issue',
+      change: {
+        pull: { ...merged, head: { ref: 'factory/radio-fix', sha, repo: passing.pull.head.repo } },
+        issue: null,
+      },
+    },
+    { why: 'the issue has no factory label', change: { pull: merged, issue: labeled('bug') } },
+  ])('removes nothing when $why', ({ change }) => {
+    expect(tidyActions(github(change))).toEqual([]);
   });
 });
 
