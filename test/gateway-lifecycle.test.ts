@@ -49,6 +49,16 @@ describe('Gateway in workerd', () => {
     expect((await discordState()).commandSyncs).toHaveLength(2);
   });
 
+  it('leaves the shared commands alone when it answers in only one channel', async () => {
+    createRuntime('dev', { ONLY_CHANNEL_ID: '42' });
+    await (await control('start')).text();
+    await connected();
+    await reconcile();
+
+    expect((await discordState()).commandSyncs).toEqual([]);
+    expect((await status()).commandsError).toBeNull();
+  }, 15_000);
+
   it('starts production automatically, but respects an explicit stop', async () => {
     createRuntime('prod');
     await reconcile();

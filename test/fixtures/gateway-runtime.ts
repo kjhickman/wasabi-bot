@@ -66,7 +66,10 @@ export async function disposeRuntime() {
   runtime = undefined;
 }
 
-export function createRuntime(mode: Env['GATEWAY_MODE'] = 'dev') {
+export function createRuntime(
+  mode: Env['GATEWAY_MODE'] = 'dev',
+  vars: Record<string, string> = {},
+) {
   runtime = new Miniflare({
     log: new Log(LogLevel.NONE),
     telemetry: { enabled: false },
@@ -87,6 +90,9 @@ export function createRuntime(mode: Env['GATEWAY_MODE'] = 'dev') {
             GATEWAY_CONTROL_TOKEN: { type: 'json', value: 'control-token' },
             DISCORD_BOT_TOKEN: { type: 'json', value: 'MTAw.bot-token' },
             OPENAI_API_KEY: { type: 'json', value: 'openai-token' },
+            ...Object.fromEntries(
+              Object.entries(vars).map(([name, value]) => [name, { type: 'json', value }]),
+            ),
           },
           exports: {
             TestGateway: { type: 'durable-object', storage: 'sqlite' },
