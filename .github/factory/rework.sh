@@ -6,6 +6,7 @@ bot=${BOT:-wasabi-factory[bot]}
 cap=${REWORK_CAP:-3}
 dry_run=${DRY_RUN:-false}
 run_url=${RUN_URL:-local run}
+actions_token=${ACTIONS_TOKEN:-${GH_TOKEN:-}}
 if ! [[ $cap =~ ^[0-9]+$ ]]; then
   echo "REWORK_CAP must be a whole number, not '$cap'." >&2
   exit 1
@@ -42,10 +43,20 @@ if [ "$state" != OPEN ]; then
 fi
 
 review=$(gh api "repos/$repo/commits/$sha/statuses" --jq 'map(select(.context == "factory/review"))[0].state // "none"')
-IFS=$'\t' read -r ci_status ci_conclusion ci_attempt < <(
+IFS=$'\t' read -r ci_status ci_conclusion ci_attempt ci_run < <(
   gh run list --repo "$repo" --workflow CI --commit "$sha" --event pull_request --limit 1 \
-    --json status,conclusion,attempt --jq '.[0] // {} | [.status // "none", .conclusion // "", .attempt // 0] | @tsv')
+    --json status,conclusion,attempt,databaseId --jq '.[0] // {} | [.status // "none", .conclusion // "", .attempt // 0, .databaseId // 0] | @tsv')
 echo "PR #$pr (issue #$issue) at $sha: review $review, CI $ci_status $ci_conclusion (attempt $ci_attempt)"
+
+ci_failed=false
+case "$ci_conclusion" in
+  failure | timed_out | cancelled | startup_failure | action_required) ci_failed=true ;;
+esac
+if [ "$ci_failed" = true ] && [ "$ci_attempt" -lt 2 ] && [ "$ci_conclusion" != startup_failure ]; then
+  echo "CI ended $ci_conclusion on its first attempt; rerunning its failed jobs once."
+  GH_TOKEN=$actions_token act gh run rerun "$ci_run" --repo "$repo" --failed
+  exit 0
+fi
 
 if [ "$review" = pending ] || [ "$review" = none ] || [ "$ci_status" != completed ]; then
   echo "Waiting until both the review and CI finish on $sha."
@@ -54,16 +65,7 @@ fi
 
 reasons=()
 [ "$review" = failure ] && reasons+=("the factory review has findings")
-case "$ci_conclusion" in
-  success | skipped | neutral | cancelled) ;;
-  failure | timed_out)
-    if [ "$ci_attempt" -lt 2 ]; then
-      echo "CI ended $ci_conclusion on its first attempt; its rerun decides."
-      exit 0
-    fi
-    reasons+=("CI ended $ci_conclusion on a rerun too") ;;
-  *) reasons+=("CI ended $ci_conclusion") ;;
-esac
+[ "$ci_failed" = true ] && reasons+=("CI ended $ci_conclusion")
 if [ "${#reasons[@]}" -eq 0 ]; then
   echo "Nothing to rework."
   exit 0
