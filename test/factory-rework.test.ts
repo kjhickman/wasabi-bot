@@ -37,7 +37,12 @@ function run(repo: Repo, env: Record<string, string> = {}) {
     ],
     pr: { headRefName: repo.branch ?? 'factory/issue-4', headRefOid: sha, state: 'OPEN' },
     statuses: repo.review ? [{ context: 'factory/review', state: repo.review }] : [],
-    runs: [repo.ci ?? { status: 'completed', conclusion: 'success', attempt: 1 }],
+    runs: [
+      {
+        databaseId: 99,
+        ...(repo.ci ?? { status: 'completed', conclusion: 'success', attempt: 1 }),
+      },
+    ],
     issue: { labels: (repo.labels ?? []).map((name) => ({ name })) },
     comments: (repo.comments ?? []).map(({ user, body }) => ({ user: { login: user }, body })),
   };
@@ -90,27 +95,40 @@ describe('factory rework decision', () => {
     expect(decide({ review: 'failure', ci }).writes).toEqual([]);
   });
 
-  it.each(['failure', 'timed_out'])('leaves a first CI %s to its rerun', (conclusion) => {
+  it.each(['failure', 'timed_out', 'cancelled'])('reruns a first CI %s once', (conclusion) => {
     const ci = { status: 'completed', conclusion, attempt: 1 };
-    expect(decide({ review: 'success', ci }).writes).toEqual([]);
+    expect(decide({ review: 'success', ci }).writes).toEqual(['run rerun 99 --failed']);
   });
 
-  it.each(['failure', 'timed_out'])('reworks a CI %s that its rerun repeated', (conclusion) => {
-    const ci = { status: 'completed', conclusion, attempt: 2 };
-    const { writes } = decide({ review: 'success', ci });
-    expect(writes[0]).toBe('issue edit 4 --add-label factory:rework');
-    expect(writes[1]).toContain(`CI ended ${conclusion} on a rerun too`);
+  it('reruns failed CI without waiting for the review', () => {
+    const ci = { status: 'completed', conclusion: 'failure', attempt: 1 };
+    expect(decide({ review: 'pending', ci }).writes).toEqual(['run rerun 99 --failed']);
   });
+
+  it('keeps the token out of a dry run of a rerun', () => {
+    const ci = { status: 'completed', conclusion: 'failure', attempt: 1 };
+    const { log } = decide(
+      { review: 'success', ci },
+      { DRY_RUN: 'true', GH_TOKEN: 'secret-token' },
+    );
+    expect(log).toContain('Would run: gh run rerun 99');
+    expect(log).not.toContain('secret-token');
+  });
+
+  it.each(['failure', 'timed_out', 'cancelled'])(
+    'reworks a CI %s that its rerun repeated',
+    (conclusion) => {
+      const ci = { status: 'completed', conclusion, attempt: 2 };
+      const { writes } = decide({ review: 'success', ci });
+      expect(writes[0]).toBe('issue edit 4 --add-label factory:rework');
+      expect(writes[1]).toContain(`CI ended ${conclusion}`);
+    },
+  );
 
   it('reworks CI that could not start without waiting for a rerun', () => {
     const ci = { status: 'completed', conclusion: 'startup_failure', attempt: 1 };
     const { writes } = decide({ review: 'success', ci });
     expect(writes[1]).toContain('CI ended startup_failure');
-  });
-
-  it('leaves a cancelled CI run alone', () => {
-    const ci = { status: 'completed', conclusion: 'cancelled', attempt: 1 };
-    expect(decide({ review: 'success', ci }).writes).toEqual([]);
   });
 
   it('does nothing when the review is clean and CI passed', () => {
