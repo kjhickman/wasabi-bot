@@ -171,7 +171,12 @@ jobs:
 
             ## Finish
             Answer only through the structured output:
-            - `ready`: your commits resolve the issue. Give `pr_title` (a one-line lowercase summary) and `pr_body` in Markdown: `## Why` (the goal in a sentence or two), `## What` (the change), `## Proof` (the commands you ran and the Discord transcript lines that show it working), then `Closes #${{ env.ISSUE }}`.
+            - `ready`: your commits resolve the issue. Give `pr_title` (a one-line lowercase summary) and `pr_body` in Markdown that a reviewer reads in a minute:
+              - `## Why`: the goal in a sentence or two.
+              - `## What`: one visual of the change, made with the `show-me` skill, and at most three sentences for what the visual can't show.
+              - `## Proof`, folded in `<details><summary>Proof</summary>` and `</details>` with a blank line after the summary: the commands you ran and the Discord transcript lines that show it working.
+              - `Closes #${{ env.ISSUE }}` last.
+              - Leave out risk, reversibility and size. The Gate's comment on the PR reports them.
             - `blocked`: the issue is too ambiguous to build, or needs a decision only the maintainer can make. Give `question`: one specific question with your recommended answer. Commit any useful work first; it's kept for the next run.
             - `failed`: you can't finish for another reason.
             Always give a short `summary` of what you did.
