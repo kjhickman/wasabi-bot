@@ -20,19 +20,7 @@ const LOCK_AUTHOR = {
   GIT_COMMITTER_NAME: 'verify-wasabi-bot',
   GIT_COMMITTER_EMAIL: 'verify-wasabi-bot@localhost',
 };
-const EXPECTED_COMMANDS = [
-  'Mock',
-  'caption',
-  'choose',
-  'conch',
-  'edit',
-  'flip',
-  'help',
-  'imagine',
-  'qr',
-  'radio',
-  'roll',
-];
+const SMOKE_PLAN = join(REPO, 'e2e', 'smoke-plan.json');
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const now = () => new Date().toISOString();
@@ -54,7 +42,7 @@ function usage() {
   sql --label L "SELECT ..."  read-only query of the Gateway Durable Object's SQLite, saved as evidence
   voice --label L [--user ID] save Wasabi's and the driver's voice states and this run's radio containers
         [--expect in|out]     wait up to 15s for Wasabi to be in (or out of) the test voice channel
-  smoke                       run the CI journey list (doctor, chat, a chat tool, radio) and write smoke.json
+  smoke                       run doctor, then the CI journeys in e2e/smoke-plan.json, and write smoke.json
   traces --label L --since S  save spans and logs captured by the dev server since a mark
   stop                        take the driver out of voice, stop the Gateway, kill the dev server, stop its containers
   channel open --name N       create (or reuse) text channel N in VERIFY_CATEGORY_ID and print its id;
@@ -503,7 +491,7 @@ async function doctor() {
   );
   const onlyChannelId = secrets().ONLY_CHANNEL_ID;
   if (!onlyChannelId) {
-    const expected = JSON.stringify([...EXPECTED_COMMANDS].sort());
+    const expected = JSON.stringify([...smokePlan().commands].sort());
     let names = [];
     for (let attempt = 0; me.ok && attempt < 10; attempt++) {
       const registered = await discord(`/applications/${me.body.id}/commands`);
@@ -955,82 +943,48 @@ async function voice(flags) {
     throw new Error(`Wasabi is still in voice channel ${report.bot.channel_id}.`);
 }
 
+function smokePlan() {
+  return JSON.parse(readFileSync(SMOKE_PLAN, 'utf8'));
+}
+
 function smokeLanes() {
-  let silentPost;
-  return [
-    [
-      'chat',
-      [
-        [
-          'chat-mention',
-          () =>
-            drive(['drive', 'what is 2+2? answer with just the number'], {
-              label: 'chat-mention',
-              expect: '4',
-            }),
-        ],
-        [
-          'chat-tool-flip',
-          () =>
-            drive(['drive', 'flip a coin for me'], {
-              label: 'chat-tool-flip',
-              expect: '-# used /flip',
-            }),
-        ],
-      ],
-    ],
-    [
-      'silence',
-      [
-        [
-          'chat-ignored-post',
-          async () => {
-            silentPost = await postUnmentioned('hello everyone, just chatting', {
-              label: 'chat-ignored',
-            });
-          },
-        ],
-      ],
-    ],
-    [
-      'radio',
-      [
-        ['radio-listen', () => listen({ label: 'radio' })],
-        [
-          'radio-play',
-          () =>
-            drive(['drive', 'play some jazz on the radio'], {
-              label: 'radio-play',
-              expect: '-# used /radio play',
-            }),
-        ],
-        ['radio-in-voice', () => voice({ label: 'radio-play', expect: 'in' })],
-        [
-          'radio-stop',
-          () =>
-            drive(['drive', 'please stop the radio'], {
-              label: 'radio-stop',
-              expect: '-# used /radio stop',
-            }),
-        ],
-        ['radio-left-voice', () => voice({ label: 'radio-stop', expect: 'out' })],
-        ['radio-unlisten', () => unlisten({ label: 'radio' })],
-      ],
-    ],
-    [
-      'silence',
-      [
-        [
-          'chat-ignored',
-          () => {
-            if (!silentPost)
-              throw new Error('chat-ignored-post failed, so there is no silent message to check.');
-            return checkSilence(silentPost, {});
-          },
-        ],
-      ],
-    ],
-  ];
+  const posts = new Map();
+  const step = ({ name, do: action, text, expect, label = name, after }) => {
+    const fail = (problem) => {
+      throw new Error(`smoke-plan.json: ${name} ${problem}.`);
+    };
+    switch (action) {
+      case 'drive':
+        if (!text || !expect) fail('needs text and expect');
+        return () => drive(['drive', text], { label, expect });
+      case 'post-unmentioned':
+        if (!text) fail('needs text');
+        posts.set(name, null);
+        return async () => {
+          posts.set(name, await postUnmentioned(text, { label }));
+        };
+      case 'check-silence':
+        if (!posts.has(after)) fail('needs after: an earlier post-unmentioned step');
+        return () => {
+          const post = posts.get(after);
+          if (!post) throw new Error(`${after} failed, so there is no silent message to check.`);
+          return checkSilence(post, {});
+        };
+      case 'listen':
+        return () => listen({ label });
+      case 'unlisten':
+        return () => unlisten({ label });
+      case 'voice':
+        if (expect !== 'in' && expect !== 'out') fail('needs expect: in or out');
+        return () => voice({ label, expect });
+      default:
+        return fail(`has an unknown do: ${action}`);
+    }
+  };
+  return smokePlan().lanes.map(({ lane, steps }) => [
+    lane,
+    steps.map((entry) => [entry.name, step(entry)]),
+  ]);
 }
 
 async function saveFailureEvidence(name) {
