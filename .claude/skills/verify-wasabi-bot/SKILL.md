@@ -58,7 +58,7 @@ This check is read-only. Run it first, and run it again whenever anything looks 
 
 - our process is alive, our process group owns the port, and no other dev server for this repo is running
 - `/gateway/status`: `mode: dev`, connected, no `error`, and `commandsError: null`
-- the Wasabi token resolves, and the commands registered with Discord match the code (`Mock, caption, choose, conch, edit, flip, help, imagine, radio`). With `ONLY_CHANNEL_ID` set the bot is shared, and another run may have registered its own branch's commands, so doctor skips this check.
+- the Wasabi token resolves, and the commands registered with Discord match the code (`Mock, caption, choose, conch, edit, flip, help, imagine, radio`). With `ONLY_CHANNEL_ID` set, the bot is shared and this copy doesn't register commands, so doctor skips this check. Each copy would otherwise overwrite the one command list, and several at once hit Discord's rate limit.
 - the driver token is valid and the driver is in the test guild
 
 It prints the test place and exits non-zero on any `FAIL`.

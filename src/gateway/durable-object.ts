@@ -87,7 +87,8 @@ export class DiscordGateway extends DurableObject<Env> {
 
   private afterTick(status: LifecycleStatus) {
     const token = this.env.DISCORD_BOT_TOKEN;
-    if (status.started && token) this.ctx.waitUntil(this.syncCommands(token));
+    const ownsCommands = !this.env.ONLY_CHANNEL_ID;
+    if (status.started && token && ownsCommands) this.ctx.waitUntil(this.syncCommands(token));
     return this.withCommands(status);
   }
 
