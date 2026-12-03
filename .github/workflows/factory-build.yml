@@ -252,6 +252,33 @@ jobs:
           node .claude/skills/verify-wasabi-bot/scripts/verify.mjs stop || true
           node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel close --name "$CHANNEL" || true
 
+      - name: Redact and encrypt the Builder's session
+        id: transcript
+        if: always()
+        continue-on-error: true
+        env:
+          FACTORY_SECRETS: >-
+            {"CLAUDE_CODE_OAUTH_TOKEN": ${{ toJSON(secrets.CLAUDE_CODE_OAUTH_TOKEN) }},
+            "GITHUB_TOKEN": ${{ toJSON(github.token) }},
+            "DRIVER_DISCORD_BOT_TOKEN": ${{ toJSON(secrets.DRIVER_DISCORD_BOT_TOKEN) }},
+            "FACTORY_DISCORD_BOT_TOKEN": ${{ toJSON(secrets.FACTORY_DISCORD_BOT_TOKEN) }},
+            "FACTORY_GATEWAY_CONTROL_TOKEN": ${{ toJSON(secrets.FACTORY_GATEWAY_CONTROL_TOKEN) }},
+            "CI_OPENAI_API_KEY": ${{ toJSON(secrets.CI_OPENAI_API_KEY) }}}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          REBASE: ${{ steps.branch.outputs.rebase }}
+          START: ${{ steps.branch.outputs.start }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+        run: |
+          context=$(jq -n --arg issue "$ISSUE" --arg mode "$MODE" --arg rebase "$REBASE" --arg branch "$BRANCH" --arg start "$START" --arg claude "$CLAUDE_OUTCOME" \
+            '{issue: ($issue | tonumber), mode: $mode, rebase: ($rebase == "true"), branch: $branch, start: $start, claudeOutcome: $claude}')
+          node .github/factory/transcript.ts pack --label "build-issue-$ISSUE" --execution-file "$EXECUTION_FILE" --context "$context" --out "$RUNNER_TEMP/transcript.age"
+
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.transcript.outcome == 'success'
+        with:
+          name: factory-transcript-build-issue-${{ github.event.issue.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.age
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
