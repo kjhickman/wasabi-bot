@@ -987,7 +987,7 @@ function smokeLanes() {
           () =>
             drive(['drive', 'please stop the radio'], {
               label: 'radio-stop',
-              expect: 'Stopped the radio.',
+              expect: '-# used /radio stop',
             }),
         ],
         ['radio-left-voice', () => voice({ label: 'radio-stop', expect: 'out' })],
