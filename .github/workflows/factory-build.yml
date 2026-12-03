@@ -46,7 +46,7 @@ jobs:
         if: env.MODE == 'build'
         env:
           GH_TOKEN: ${{ steps.start-token.outputs.token }}
-        run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready,factory:blocked,factory:needs-human --add-label factory:working
+        run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready,factory:blocked,factory:needs-human,factory:rework --add-label factory:working
 
       - uses: actions/checkout@v7
         with:
@@ -215,7 +215,7 @@ jobs:
               ;;
             *)
               summary=$(field summary)
-              gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "The Builder stopped without a pull request. ${summary:-It gave no reason.} Run: $RUN_URL"
+              gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "The Builder stopped before it finished. ${summary:-It gave no reason.} Run: $RUN_URL"
               relabel factory:needs-human
               ;;
           esac
