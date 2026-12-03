@@ -113,7 +113,7 @@ jobs:
             --max-turns 150
             --allowedTools Bash,Read,Edit,Write,Glob,Grep,Skill,Agent,Task,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet
             --disallowedTools AskUserQuestion
-            --json-schema '{"type":"object","required":["level","reasons","summary","report"],"properties":{"level":{"enum":["low","medium","high"]},"reasons":{"type":"array","items":{"type":"string"}},"summary":{"type":"string"},"report":{"type":"string"}}}'
+            --json-schema '{"type":"object","required":["level","reasons","summary","door","door_reason","report"],"properties":{"level":{"enum":["low","medium","high"]},"reasons":{"type":"array","items":{"type":"string"}},"summary":{"type":"string"},"door":{"enum":["two-way","one-way"]},"door_reason":{"type":"string"},"report":{"type":"string"}}}'
           prompt: |
             You assess risk for the Gate in wasabi-bot's software factory. Your goal: say how likely pull request #${{ env.PR }} is to break something beyond its own diff, so the Gate can decide whether it would be safe to merge with no human.
 
@@ -129,10 +129,18 @@ jobs:
             - `medium`: it found a risk it could neither prove nor rule out by running code, or it couldn't run the test that would check a fact the change's safety rests on.
             - `low`: it checked every fact the change's safety rests on by running code, and no confirmed risk remains.
 
+            Then decide whether the change is a two-way door. It's `two-way` when reverting the merge and redeploying puts the bot back the way it was, with no stored data lost or unreadable. It's `one-way` when a revert leaves something behind, for example:
+            - it alters or drops a SQLite table or column in a Durable Object (`sql.exec` in `src/storage.ts`, `src/usage.ts` or `src/gateway/voice-states.ts`)
+            - it deletes or renames a Durable Object class, or changes its migrations in `wrangler.jsonc`
+            - it writes stored data in a shape the old code can't read, or deletes stored data
+            Adding a table or a field that the old code ignores is still two-way. Base the call on what the change writes, and read the code that writes it.
+
             Answer only through the structured output:
             - `level`: the level above.
             - `reasons`: one short line per fact or risk that set the level, each with its evidence (the command you ran and what it showed).
             - `summary`: one sentence under 120 characters that says why the level is what it is.
+            - `door`: `two-way` or `one-way`.
+            - `door_reason`: one sentence under 120 characters that says what a revert would or wouldn't undo.
             - `report`: the skill's full report in markdown.
 
       - name: Publish the report in the run summary
@@ -140,7 +148,7 @@ jobs:
         env:
           RESULT: ${{ steps.claude.outputs.structured_output }}
         run: |
-          printf '%s' "$RESULT" | jq -r '"## Blast radius: \(.level)\n\n\(.summary)\n\n\(.reasons | map("- " + .) | join("\n"))\n\n\(.report)"' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s' "$RESULT" | jq -r '"## Blast radius: \(.level)\n\n\(.summary)\n\n\(.door) door: \(.door_reason)\n\n\(.reasons | map("- " + .) | join("\n"))\n\n\(.report)"' >> "$GITHUB_STEP_SUMMARY"
 
   record-risk:
     needs: [gate, risk]
