@@ -52,6 +52,7 @@ jobs:
         run: |
           mkdir -p ~/.claude
           cp .github/factory/pstack-models.md ~/.claude/pstack-models.md
+          echo "@$HOME/.claude/pstack-models.md" >> ~/.claude/CLAUDE.md
 
       - uses: anthropics/claude-code-action@v1
         id: claude
@@ -82,6 +83,6 @@ jobs:
           echo "$RESULT" | jq -e '
             (.pstack_skills | any(. == "pstack:poteto-mode") and any(. == "pstack:interrogate"))
             and .poteto_mode_read
-            and .feature_model == "opus @xhigh"
+            and (.feature_model | gsub("`"; "")) == "opus @xhigh"
             and .session_hook_seen
           ' >/dev/null || { echo "::error::The agent didn't load pstack as expected."; exit 1; }
