@@ -151,9 +151,10 @@ async function generate(messages: Message[], conversation: Conversation) {
   const tools: Tool[] = [...chatTools.tools, ...HOSTED_TOOLS];
   const instructions = systemPrompt(displayName(bot), dm);
   const input = messages.flatMap((message): ResponseInputItem[] => {
-    const text = readable(message);
+    const fromBot = message.author.id === bot.id;
+    const text = fromBot ? withoutNote(readable(message)) : readable(message);
     if (!text) return [];
-    return message.author.id === bot.id
+    return fromBot
       ? [{ role: 'assistant', content: text }]
       : [{ role: 'user', content: `${displayName(message.author)}: ${text}` }];
   });
@@ -257,10 +258,17 @@ function typingIndicator(sendTyping: () => Promise<unknown>) {
   };
 }
 
+const NOTE_PREFIX = '-# used ';
+
 function withNote(text: string, used: Set<string>) {
-  const note = used.size ? `\n-# used ${[...used].map((name) => `/${name}`).join(', ')}` : '';
+  const note = used.size ? `\n${NOTE_PREFIX}${[...used].map((name) => `/${name}`).join(', ')}` : '';
   const limit = MAX_MESSAGE_LENGTH - note.length;
   return ((text.length > limit ? `${text.slice(0, limit - 1)}…` : text) + note).trim();
+}
+
+function withoutNote(text: string) {
+  const lines = text.split('\n');
+  return (lines.at(-1)?.startsWith(NOTE_PREFIX) ? lines.slice(0, -1) : lines).join('\n').trim();
 }
 
 function readable(message: Message) {
