@@ -71,7 +71,8 @@ jobs:
             gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body --jq '"# PR #\(env.PR): \(.title)\n\n\(.body)"'
             for issue in $(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
               printf '\n\n---\n\n# Issue #%s, which this PR closes\n\n' "$issue"
-              gh issue view "$issue" --repo "$GITHUB_REPOSITORY" --comments
+              gh issue view "$issue" --repo "$GITHUB_REPOSITORY" --json title,body,comments \
+                --jq '"## \(.title)\n\n\(.body)" + ([.comments[] | "\n\n### Comment by \(.author.login)\n\n\(.body)"] | join(""))'
             done
           } > "$RUNNER_TEMP/intent.md"
 
@@ -104,7 +105,7 @@ jobs:
             Run the `pstack:interrogate` skill with the Skill tool on this pull request:
             - **Scope:** the PR's commits, `git diff $(git merge-base origin/${{ env.BASE_REF }} HEAD) HEAD`. You're checked out at the PR's head in `${{ github.workspace }}`.
             - **Intent:** read `${{ runner.temp }}/intent.md`. It holds the PR's title and body and every issue the PR closes, with comments. That is the intent; don't ask about it. Read `AGENTS.md` for the repo's rules.
-            - **Adversaries:** interrogate starts one per entry on the `interrogate reviewers` line of your pstack model sheet, each in its own git worktree. Worktrees have no `node_modules`, so tell each adversary to run `ln -s ${{ github.workspace }}/node_modules node_modules` in its worktree first. They can run `npm test`, `npx vp test run <file>`, `npm run check` and their own scripts. There are no Discord, Cloudflare or OpenAI credentials here, so findings are proven with tests and scripts, not the live bot. If the Agent tool rejects a model, take interrogate's fallback and record it.
+            - **Adversaries:** interrogate starts one per entry on the `interrogate reviewers` line of your pstack model sheet, each in its own git worktree. Make each worktree yourself at the PR's head, and don't use the Agent tool's own worktree isolation, which starts from `origin/main`. For seat `<n>`, run `git worktree add --detach /tmp/adversary-<n> HEAD && ln -s ${{ github.workspace }}/node_modules /tmp/adversary-<n>/node_modules && ln -s ${{ github.workspace }}/voice/node_modules /tmp/adversary-<n>/voice/node_modules`, then give the adversary that path. They can run `npm test`, `npx vp test run <file>`, `npm run check` and their own scripts. There are no Discord, Cloudflare or OpenAI credentials here, so findings are proven with tests and scripts, not the live bot. If the Agent tool rejects a model, take interrogate's fallback and record it.
             - Start every adversary in one message so they run at the same time. Background tasks are off in this run, so each `Agent` call returns only when its adversary has reported.
             - Verify each finding by rerunning its command, as interrogate says. Change nothing in the repo: interrogate reports, it never fixes.
 
