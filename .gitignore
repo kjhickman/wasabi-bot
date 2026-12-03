@@ -10,3 +10,4 @@ dist/
 !.dev.vars.example
 worker-configuration.d.ts
 .vscode/
+.verify/
