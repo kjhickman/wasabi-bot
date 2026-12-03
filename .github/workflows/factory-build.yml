@@ -81,6 +81,11 @@ jobs:
           echo "start=$start" >> "$GITHUB_OUTPUT"
           echo "rebase=$rebase" >> "$GITHUB_OUTPUT"
 
+      - name: Start building the radio image
+        run: |
+          nohup sh -c 'docker build --load -t radio-prebuild --platform linux/amd64 --provenance=false -f voice/Dockerfile voice; echo $? > "$RUNNER_TEMP/radio-prebuild.status"' \
+            > "$RUNNER_TEMP/radio-prebuild.log" 2>&1 < /dev/null &
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
@@ -90,7 +95,7 @@ jobs:
       - name: Open this issue's Discord channel
         id: channel
         run: |
-          id=$(node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel open --name "$CHANNEL")
+          id=$(node e2e/verify.mjs channel open --name "$CHANNEL")
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
       - name: Point the bot at WasabiBot (Factory) in that channel
@@ -109,6 +114,14 @@ jobs:
 
       - uses: ./.github/factory/setup
         id: setup
+
+      - name: Wait for the radio image
+        continue-on-error: true
+        run: |
+          status="$RUNNER_TEMP/radio-prebuild.status"
+          for _ in $(seq 300); do [ -s "$status" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/radio-prebuild.log"
+          exit "$(cat "$status" 2>/dev/null || echo 1)"
 
       - uses: anthropics/claude-code-action@v1
         id: claude
@@ -148,7 +161,7 @@ jobs:
 
             ## Rules
             - Follow AGENTS.md: no code comments, one-line lowercase commit messages with no body, exact dependency pins.
-            - Don't change anything under `.github/`. Under `.claude/`, change only `.claude/skills/verify-wasabi-bot/`: when a journey needs the driver to do something new, add it there. Claude Code's Edit and Write tools refuse every path under `.claude/`, so make those changes with Bash, and check the result with `git diff`.
+            - Don't change anything under `.github/` or `.claude/`. When a journey needs the driver to do something new, add it to `e2e/verify.mjs`, and add or update its recipe under `e2e/features/`.
             - Write tests first. Before you finish, `npm run check` and `npm test` must pass on your last commit.
             - Prove the change in Discord with `verify-wasabi-bot`. It's set up for you: `.dev.vars` points at WasabiBot (Factory), which answers only in your channel `#${{ env.CHANNEL }}` (`VERIFY_CHANNEL_ID`). Other Builders share the bot and the Radio voice channel. Run `launch`, then drive the journeys that show this issue works (and `smoke` if the change could affect chat or radio), then `stop`. Hold voice only for radio journeys, and `unlisten` as soon as they finish.
 
@@ -171,11 +184,31 @@ jobs:
 
             ## Finish
             Answer only through the structured output:
-            - `ready`: your commits resolve the issue. Give `pr_title` (a one-line lowercase summary) and `pr_body` in Markdown that a reviewer reads in a minute:
-              - `## Why`: the goal in a sentence or two.
-              - `## What`: one visual of the change, made with the `show-me` skill, and at most three sentences for what the visual can't show.
-              - `## Proof`, folded in `<details><summary>Proof</summary>` and `</details>` with a blank line after the summary: the commands you ran and the Discord transcript lines that show it working.
-              - `Closes #${{ env.ISSUE }}` last.
+            - `ready`: your commits resolve the issue. Give `pr_title` (a one-line lowercase summary) and `pr_body`, Markdown that a reviewer reads in a minute, in exactly this shape:
+              ```markdown
+              ## Why
+
+              <the goal in one or two sentences>
+
+              ## What
+
+              <a visual made with the show-me skill>
+
+              <at most three sentences in all, each next to the visual it supports>
+
+              ## Proof
+
+              <details>
+              <summary>Commands and Discord transcript</summary>
+
+              <the commands you ran and the Discord transcript lines that show it working>
+
+              </details>
+
+              Closes #${{ env.ISSUE }}
+              ```
+              - In `## What`, give each part of the change that a reviewer must see its own visual. Usually that's one, and never more than three. Supporting changes the main change needed, such as test setup, build config or a new verify journey, count as a part. Show a part rather than describing it in prose. Use the sentences for what no visual can show.
+              - Keep the `## Proof` heading. The `<details>` block goes under it and doesn't replace it.
               - Leave out risk, reversibility and size. The Gate's comment on the PR reports them.
             - `blocked`: the issue is too ambiguous to build, or needs a decision only the maintainer can make. Give `question`: one specific question with your recommended answer. Commit any useful work first; it's kept for the next run.
             - `failed`: you can't finish for another reason.
@@ -260,8 +293,8 @@ jobs:
       - name: Stop Wasabi and close the channel
         if: always()
         run: |
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs stop || true
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel close --name "$CHANNEL" || true
+          node e2e/verify.mjs stop || true
+          node e2e/verify.mjs channel close --name "$CHANNEL" || true
 
       - name: Redact and encrypt the Builder's session
         id: transcript

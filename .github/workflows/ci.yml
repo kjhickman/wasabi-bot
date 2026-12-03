@@ -63,6 +63,10 @@ jobs:
       VERIFY_VOICE_LOCK_REF: refs/ci/voice-lock
     steps:
       - uses: actions/checkout@v7
+      - name: Start building the radio image
+        run: |
+          nohup sh -c 'docker build --load -t radio-prebuild --platform linux/amd64 --provenance=false -f voice/Dockerfile voice; echo $? > "$RUNNER_TEMP/radio-prebuild.status"' \
+            > "$RUNNER_TEMP/radio-prebuild.log" 2>&1 < /dev/null &
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
@@ -70,7 +74,7 @@ jobs:
       - run: npm ci
       - name: Open this run's Discord channel
         run: |
-          id=$(node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel open --name "$CHANNEL")
+          id=$(node e2e/verify.mjs channel open --name "$CHANNEL")
           echo "VERIFY_CHANNEL_ID=$id" >> "$GITHUB_ENV"
       - name: Point the bot at WasabiBot (CI) in that channel
         env:
@@ -84,15 +88,22 @@ jobs:
           OPENAI_API_KEY=$OPENAI_API_KEY
           ONLY_CHANNEL_ID=$VERIFY_CHANNEL_ID
           EOF
+      - name: Wait for the radio image
+        continue-on-error: true
+        run: |
+          status="$RUNNER_TEMP/radio-prebuild.status"
+          for _ in $(seq 300); do [ -s "$status" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/radio-prebuild.log"
+          exit "$(cat "$status" 2>/dev/null || echo 1)"
       - name: Launch
-        run: node .claude/skills/verify-wasabi-bot/scripts/verify.mjs launch
+        run: node e2e/verify.mjs launch
       - name: Drive the bot in Discord
-        run: node .claude/skills/verify-wasabi-bot/scripts/verify.mjs smoke
+        run: node e2e/verify.mjs smoke
       - name: Stop Wasabi and close the channel
         if: always()
         run: |
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs stop || true
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel close --name "$CHANNEL" || true
+          node e2e/verify.mjs stop || true
+          node e2e/verify.mjs channel close --name "$CHANNEL" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

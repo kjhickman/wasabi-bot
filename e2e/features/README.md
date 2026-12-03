@@ -4,7 +4,7 @@ This directory is the maintained source for verifying Wasabi Bot's user-facing b
 
 ## Baseline preconditions
 
-- `H` is the shell function `H() { node .claude/skills/verify-wasabi-bot/scripts/verify.mjs "$@"; }`, run from the repo root. Define it in each agent shell call.
+- `H` is the shell function `H() { node e2e/verify.mjs "$@"; }`, run from the repo root. Define it in each agent shell call.
 - `H launch` succeeded and `H doctor` reports only `ok`, including the two driver checks.
 - The place is the one in `.env.verify` (local: **Bot Test Server**, `#general`, voice channel `General`) or the CI variables (CI: **Wasabi CI**).
 - The driver, **Wasabi Driver**, is the user. It mentions Wasabi, attaches files, and joins voice. No person is needed, except on the paths marked human-only.
