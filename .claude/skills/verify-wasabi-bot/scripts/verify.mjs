@@ -28,6 +28,7 @@ const EXPECTED_COMMANDS = [
   'flip',
   'help',
   'imagine',
+  'qr',
   'radio',
   'roll',
 ];
