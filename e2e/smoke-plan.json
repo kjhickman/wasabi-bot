@@ -1,0 +1,70 @@
+{
+  "commands": [
+    "Mock",
+    "caption",
+    "choose",
+    "conch",
+    "edit",
+    "flip",
+    "help",
+    "imagine",
+    "qr",
+    "radio",
+    "roll"
+  ],
+  "lanes": [
+    {
+      "lane": "chat",
+      "steps": [
+        {
+          "name": "chat-mention",
+          "do": "drive",
+          "text": "what is 2+2? answer with just the number",
+          "expect": "4"
+        },
+        {
+          "name": "chat-tool-flip",
+          "do": "drive",
+          "text": "flip a coin for me",
+          "expect": "-# used /flip"
+        }
+      ]
+    },
+    {
+      "lane": "silence",
+      "steps": [
+        {
+          "name": "chat-ignored-post",
+          "do": "post-unmentioned",
+          "text": "hello everyone, just chatting",
+          "label": "chat-ignored"
+        }
+      ]
+    },
+    {
+      "lane": "radio",
+      "steps": [
+        { "name": "radio-listen", "do": "listen", "label": "radio" },
+        {
+          "name": "radio-play",
+          "do": "drive",
+          "text": "play some jazz on the radio",
+          "expect": "-# used /radio play"
+        },
+        { "name": "radio-in-voice", "do": "voice", "label": "radio-play", "expect": "in" },
+        {
+          "name": "radio-stop",
+          "do": "drive",
+          "text": "please stop the radio",
+          "expect": "-# used /radio stop"
+        },
+        { "name": "radio-left-voice", "do": "voice", "label": "radio-stop", "expect": "out" },
+        { "name": "radio-unlisten", "do": "unlisten", "label": "radio" }
+      ]
+    },
+    {
+      "lane": "silence",
+      "steps": [{ "name": "chat-ignored", "do": "check-silence", "after": "chat-ignored-post" }]
+    }
+  ]
+}

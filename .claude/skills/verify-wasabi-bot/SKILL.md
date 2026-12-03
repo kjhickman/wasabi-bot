@@ -58,7 +58,7 @@ This check is read-only. Run it first, and run it again whenever anything looks 
 
 - our process is alive, our process group owns the port, and no other dev server for this repo is running
 - `/gateway/status`: `mode: dev`, connected, no `error`, and `commandsError: null`
-- the Wasabi token resolves, and the commands registered with Discord match the code (`Mock, caption, choose, conch, edit, flip, help, imagine, qr, radio, roll`). With `ONLY_CHANNEL_ID` set, the bot is shared and this copy doesn't register commands, so doctor skips this check. Each copy would otherwise overwrite the one command list, and several at once hit Discord's rate limit.
+- the Wasabi token resolves, and the commands registered with Discord match the code, as listed in `e2e/smoke-plan.json`'s `commands`. With `ONLY_CHANNEL_ID` set, the bot is shared and this copy doesn't register commands, so doctor skips this check. Each copy would otherwise overwrite the one command list, and several at once hit Discord's rate limit.
 - the driver token is valid and the driver is in the test guild
 
 It prints the test place and exits non-zero on any `FAIL`.
@@ -161,12 +161,7 @@ The `discord-e2e` job in `.github/workflows/ci.yml` runs alongside `verify` (no 
 6. Runs `launch`, then `smoke`, then `stop` and `channel close`, which always run.
 7. Uploads `.verify/runs/` as the `discord-e2e` artifact.
 
-`H smoke` is the fixed gate list. It runs `doctor` first, then these lanes one after another:
-
-1. **chat**: `chat-mention`, `chat-tool-flip`
-2. **silence**: `chat-ignored-post`
-3. **radio**: `radio-listen`, `radio-play`, `radio-in-voice`, `radio-stop`, `radio-left-voice`, `radio-unlisten`
-4. **silence**: `chat-ignored`
+`H smoke` is the fixed gate list. It runs `doctor` first, then the lanes in `e2e/smoke-plan.json` one after another: **chat**, **silence** (`chat-ignored-post`), **radio**, and **silence** again (`chat-ignored`).
 
 The lanes share one channel, and Wasabi reads recent channel history, so a lane running alongside another would see its unanswered requests and act on them. A lane stops at its first failure and skips the rest of its journeys, while the next lanes carry on. `smoke.json` records lane, pass, FAIL, or skip, and the time for each journey. A local run takes about 35–40 s.
 
@@ -178,7 +173,7 @@ The silence check is split in two so that its 20 s window runs during the radio 
 
 If `chat-ignored-post` fails, `chat-ignored` fails too, because it has no message to check.
 
-Run `H smoke` locally the same way to reproduce a CI failure. To check the CI server from a laptop, use a copy of the repo whose `.dev.vars` holds the CI bot's credentials, open a channel of your own with `H channel open`, and set `ONLY_CHANNEL_ID` and `VERIFY_CHANNEL_ID` to it as CI does. Without `ONLY_CHANNEL_ID`, your copy would also answer in every CI run's channel. When you add a journey, put it in the lane whose state it shares (anything needing voice goes in the radio lane). The silence check ignores Wasabi's replies to other messages, so lanes don't trip it.
+Run `H smoke` locally the same way to reproduce a CI failure. To check the CI server from a laptop, use a copy of the repo whose `.dev.vars` holds the CI bot's credentials, open a channel of your own with `H channel open`, and set `ONLY_CHANNEL_ID` and `VERIFY_CHANNEL_ID` to it as CI does. Without `ONLY_CHANNEL_ID`, your copy would also answer in every CI run's channel. When you add a journey, add a step to `e2e/smoke-plan.json` in the lane whose state it shares (anything needing voice goes in the radio lane). A step's `do` is one of `drive` (needs `text` and `expect`), `post-unmentioned` (`text`), `check-silence` (`after`, an earlier `post-unmentioned` step), `listen`, `unlisten`, or `voice` (`expect` `in` or `out`). Its `label`, the evidence folder, defaults to its `name`. A new slash command goes in `commands`, or doctor fails. The silence check ignores Wasabi's replies to other messages, so lanes don't trip it.
 
 A fresh channel per run also keeps each run's chat history to itself, so one run's requests and replies can't steer the next. Only the radio lane takes turns, through the voice lock, and it holds the lock for about 25 s. The job has no GitHub concurrency group, because a group keeps only one run waiting and cancels the rest.
 

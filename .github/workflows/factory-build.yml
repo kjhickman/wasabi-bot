@@ -161,7 +161,7 @@ jobs:
 
             ## Rules
             - Follow AGENTS.md: no code comments, one-line lowercase commit messages with no body, exact dependency pins.
-            - Don't change anything under `.github/` or `.claude/`. When a journey needs the driver to do something new, add it to `e2e/verify.mjs`, and add or update its recipe under `e2e/features/`.
+            - Don't change anything under `.github/` or `.claude/`. Add or update the feature's recipe under `e2e/features/`. Add a new slash command to `commands` in `e2e/smoke-plan.json`, and add a CI journey there when the change needs one. Change `e2e/verify.mjs` only when the driver can't do what a journey needs: the gate holds any PR that touches it for a human.
             - Write tests first. Before you finish, `npm run check` and `npm test` must pass on your last commit.
             - Prove the change in Discord with `verify-wasabi-bot`. It's set up for you: `.dev.vars` points at WasabiBot (Factory), which answers only in your channel `#${{ env.CHANNEL }}` (`VERIFY_CHANNEL_ID`). Other Builders share the bot and the Radio voice channel. Run `launch`, then drive the journeys that show this issue works (and `smoke` if the change could affect chat or radio), then `stop`. Hold voice only for radio journeys, and `unlisten` as soon as they finish.
 
