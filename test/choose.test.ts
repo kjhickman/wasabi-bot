@@ -37,6 +37,14 @@ describe('/choose', () => {
     );
   });
 
+  it('counts a repeated option once', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.6);
+
+    expect(pick([option(1, 'Halo'), option(2, 'Halo'), option(3, 'Minecraft')])).toEqual({
+      content: 'Choosing between: Halo, Minecraft\nI choose **Minecraft**!',
+    });
+  });
+
   it.each<{ options: APIApplicationCommandInteractionDataOption[] | undefined }>([
     { options: undefined },
     { options: [option(1, 'Halo')] },

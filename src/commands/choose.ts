@@ -33,7 +33,8 @@ export const choose = {
       throw new CommandError(`Give me at least ${MIN_OPTIONS} options to choose from.`);
     }
 
-    const choice = choices[Math.floor(Math.random() * choices.length)]!;
-    return { content: `Choosing between: ${choices.join(', ')}\nI choose **${choice}**!` };
+    const distinct = [...new Set(choices)];
+    const choice = distinct[Math.floor(Math.random() * distinct.length)]!;
+    return { content: `Choosing between: ${distinct.join(', ')}\nI choose **${choice}**!` };
   },
 } satisfies SlashCommand;
