@@ -14,10 +14,6 @@ concurrency:
   group: factory-smoke
   cancel-in-progress: false
 
-env:
-  PSTACK_REPO: https://github.com/michael-denyer/pstack-claude
-  PSTACK_SHA: 659af623a39f8265119e79eff784bf9338f39d58
-
 jobs:
   smoke:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -42,24 +38,15 @@ jobs:
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
           echo "Wasabi Factory created and deleted $BRANCH"
 
-      - name: Fetch pstack at its pinned commit
-        run: |
-          git init -q "$RUNNER_TEMP/pstack-claude"
-          git -C "$RUNNER_TEMP/pstack-claude" fetch -q --depth 1 "$PSTACK_REPO" "$PSTACK_SHA"
-          git -C "$RUNNER_TEMP/pstack-claude" checkout -q FETCH_HEAD
-
-      - name: Install the factory's pstack model sheet
-        run: |
-          mkdir -p ~/.claude
-          cp .github/factory/pstack-models.md ~/.claude/pstack-models.md
-          echo "@$HOME/.claude/pstack-models.md" >> ~/.claude/CLAUDE.md
+      - uses: ./.github/factory/setup
+        id: setup
 
       - uses: anthropics/claude-code-action@v1
         id: claude
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ steps.app-token.outputs.token }}
-          plugin_marketplaces: ${{ runner.temp }}/pstack-claude
+          plugin_marketplaces: ${{ steps.setup.outputs.marketplace }}
           plugins: pstack@pstack-claude
           claude_args: >-
             --max-turns 12
