@@ -24,6 +24,6 @@ case "${words[*]}" in
   "issue view"*) answer issue ;;
   api\ repos/*/statuses) answer statuses ;;
   api\ repos/*/comments) answer comments ;;
-  "issue edit"* | "pr comment"*) printf '%s\n' "${words[*]}" >> "$state/writes" ;;
+  "issue edit"* | "pr comment"* | "run rerun"*) printf '%s\n' "${words[*]}" >> "$state/writes" ;;
   *) echo "fake gh has no answer for: ${words[*]}" >&2; exit 1 ;;
 esac
