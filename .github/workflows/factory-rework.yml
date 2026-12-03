@@ -4,13 +4,17 @@ on:
   workflow_run:
     workflows: [CI, Factory review]
     types: [completed]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 * * * *'
   workflow_dispatch:
     inputs:
       pr:
-        description: Factory PR to decide on
-        required: true
+        description: Factory PR to decide on (empty for every open factory PR)
+        required: false
       cap:
-        description: Rework rounds before a person takes over
+        description: Rounds of each kind before a person takes over
         default: '3'
       dry_run:
         description: Only log what it would do
@@ -22,16 +26,16 @@ permissions: {}
 jobs:
   decide:
     if: >-
-      github.event_name == 'workflow_dispatch' || (
+      github.event_name != 'workflow_run' || (
         github.event.workflow_run.event == 'pull_request' &&
         github.event.workflow_run.conclusion != 'skipped' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         startsWith(github.event.workflow_run.head_branch, 'factory/'))
     concurrency:
-      group: factory-rework-${{ github.event.workflow_run.head_branch || inputs.pr }}
+      group: factory-rework
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: write
       contents: read
@@ -47,12 +51,11 @@ jobs:
           app-id: ${{ vars.WASABI_AGENT_APP_ID }}
           private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
 
-      - name: Rerun failed CI once, start a rework, or hand the PR to a person
+      - name: Rerun failed CI once, start a rework or rebase round, or hand each factory PR to a person
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           ACTIONS_TOKEN: ${{ github.token }}
           BOT: ${{ steps.token.outputs.app-slug }}[bot]
-          BRANCH: ${{ github.event.workflow_run.head_branch }}
           PR: ${{ inputs.pr }}
           REWORK_CAP: ${{ inputs.cap || '3' }}
           DRY_RUN: ${{ inputs.dry_run || false }}

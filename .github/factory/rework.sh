@@ -7,6 +7,8 @@ cap=${REWORK_CAP:-3}
 dry_run=${DRY_RUN:-false}
 run_url=${RUN_URL:-local run}
 actions_token=${ACTIONS_TOKEN:-${GH_TOKEN:-}}
+mergeable_tries=${MERGEABLE_TRIES:-6}
+mergeable_wait=${MERGEABLE_WAIT:-5}
 if ! [[ $cap =~ ^[0-9]+$ ]]; then
   echo "REWORK_CAP must be a whole number, not '$cap'." >&2
   exit 1
@@ -24,21 +26,75 @@ act() {
 
 pr=${PR:-}
 if [ -z "$pr" ]; then
-  pr=$(gh pr list --repo "$repo" --head "${BRANCH:?}" --state open --json number,isCrossRepository \
-    --jq 'map(select(.isCrossRepository | not))[0].number // empty')
-fi
-if [ -z "$pr" ]; then
-  echo "No open PR for ${BRANCH:-}."
+  prs=$(gh pr list --repo "$repo" --state open --limit 500 --json number,headRefName,isCrossRepository \
+    --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("factory/issue-"))) | .number')
+  failed=0
+  for n in $prs; do
+    PR=$n "$0" || failed=$((failed + 1))
+  done
+  if [ "$failed" -gt 0 ]; then
+    echo "Couldn't decide $failed of the factory PRs. Their logs are above." >&2
+    exit 1
+  fi
   exit 0
 fi
 
-IFS=$'\t' read -r branch sha state < <(gh pr view "$pr" --repo "$repo" --json headRefName,headRefOid,state --jq '[.headRefName, .headRefOid, .state] | @tsv')
+read_pr() {
+  IFS=$'\t' read -r branch sha state mergeable < <(gh pr view "$pr" --repo "$repo" --json headRefName,headRefOid,state,mergeable \
+    --jq '[.headRefName, .headRefOid, .state, .mergeable] | @tsv')
+}
+
+read_pr
 case "$branch" in
   factory/issue-*) issue=${branch#factory/issue-} ;;
   *) echo "PR #$pr is on $branch, not a factory branch."; exit 0 ;;
 esac
+tries=0
+while [ "$state" = OPEN ] && [ "$mergeable" = UNKNOWN ] && [ "$tries" -lt "$mergeable_tries" ]; do
+  sleep "$mergeable_wait"
+  tries=$((tries + 1))
+  read_pr
+done
 if [ "$state" != OPEN ]; then
   echo "PR #$pr is $state."
+  exit 0
+fi
+if [ "$mergeable" = UNKNOWN ]; then
+  echo "GitHub hasn't worked out whether PR #$pr conflicts with main yet. A later run will decide."
+  exit 0
+fi
+
+start_round() {
+  local kind=$1 why=$2 stopped=$3 noun labels rounds done_rounds
+  noun=$(tr '[:upper:]' '[:lower:]' <<<"$kind")
+  labels=$(gh issue view "$issue" --repo "$repo" --json labels --jq '[.labels[].name] | join(",")')
+  case ",$labels," in
+    *,factory:working,* | *,factory:rework,* | *,factory:blocked,* | *,factory:needs-human,*)
+      echo "Issue #$issue is already labeled $labels."
+      return ;;
+  esac
+
+  rounds=$(BOT=$bot KIND=$kind gh api --paginate "repos/$repo/issues/$pr/comments" \
+    --jq '.[] | select(.user.login == env.BOT and (.body | test("^" + env.KIND + " round [0-9]+ of [0-9]+ for [0-9a-f]{40}:"))) | .body | split("\n")[0]')
+  if grep -q "$sha" <<<"$rounds"; then
+    echo "A $noun round already answered $sha."
+    return
+  fi
+  done_rounds=$(grep -c . <<<"$rounds" || true)
+
+  if [ "$done_rounds" -ge "$cap" ]; then
+    act gh issue edit "$issue" --repo "$repo" --add-label factory:needs-human
+    act gh pr comment "$pr" --repo "$repo" --body "The factory stopped after $done_rounds $noun rounds: at $sha, $stopped. Run: $run_url"
+    return
+  fi
+
+  act gh issue edit "$issue" --repo "$repo" --add-label factory:rework
+  act gh pr comment "$pr" --repo "$repo" --body "$kind round $((done_rounds + 1)) of $cap for $sha: $why. Run: $run_url"
+}
+
+if [ "$mergeable" = CONFLICTING ]; then
+  echo "PR #$pr (issue #$issue) at $sha conflicts with main."
+  start_round Rebase "the PR conflicts with main" "the PR still conflicts with main"
   exit 0
 fi
 
@@ -73,27 +129,4 @@ fi
 printf -v why '%s and ' "${reasons[@]}"
 why=${why% and }
 
-labels=$(gh issue view "$issue" --repo "$repo" --json labels --jq '[.labels[].name] | join(",")')
-case ",$labels," in
-  *,factory:working,* | *,factory:rework,* | *,factory:blocked,* | *,factory:needs-human,*)
-    echo "Issue #$issue is already labeled $labels."
-    exit 0 ;;
-esac
-
-rounds=$(BOT=$bot gh api --paginate "repos/$repo/issues/$pr/comments" \
-  --jq '.[] | select(.user.login == env.BOT and (.body | test("^Rework round [0-9]+ of [0-9]+ for [0-9a-f]{40}:"))) | .body | split("\n")[0]')
-if grep -q "$sha" <<<"$rounds"; then
-  echo "A rework already answered $sha."
-  exit 0
-fi
-done_rounds=$(grep -c . <<<"$rounds" || true)
-
-if [ "$done_rounds" -ge "$cap" ]; then
-  act gh issue edit "$issue" --repo "$repo" --add-label factory:needs-human
-  act gh pr comment "$pr" --repo "$repo" --body "The factory stopped after $done_rounds rework rounds: at $sha, $why. The newest factory review and the PR's checks list what's still open. Run: $run_url"
-  exit 0
-fi
-
-round=$((done_rounds + 1))
-act gh issue edit "$issue" --repo "$repo" --add-label factory:rework
-act gh pr comment "$pr" --repo "$repo" --body "Rework round $round of $cap for $sha: $why. Run: $run_url"
+start_round Rework "$why" "$why. The newest factory review and the PR's checks list what's still open"
