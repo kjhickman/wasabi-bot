@@ -84,7 +84,7 @@ H unlisten                  # the driver leaves the voice channel
 Side-effect evidence:
 
 - `H sql --label <id> "SELECT kind, user_id, at FROM usage ORDER BY id DESC LIMIT 5"` queries the Gateway Durable Object `gateway-enam` read-only (SELECT/WITH only). Tables: `usage`, `seen`, `voice_states`, `unknown_guilds`.
-- `H voice --label <id> [--expect in|out]` saves Wasabi's and the driver's voice channels, plus the Docker containers this run started. With `--expect`, it fails unless Wasabi is in (or out of) the test voice channel.
+- `H voice --label <id> [--expect in|out]` saves Wasabi's and the driver's voice channels, plus the Docker containers this run started. With `--expect`, it waits up to 15 s for Wasabi to be in (or out of) the test voice channel and fails if it isn't. Wasabi replies before its container finishes joining or leaving voice.
 - `H traces --label <id> --since $(H mark)` saves spans and logs from a point you marked. `drive` already does this, and it waits up to 15 s for the `chat` span to be written.
 
 Recipes for each feature are in [`features/README.md`](features/README.md). Read the index, then follow the matching feature file.
