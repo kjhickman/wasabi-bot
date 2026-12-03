@@ -13,6 +13,7 @@ import { flip } from './flip.ts';
 import { edit, imagine } from './image.ts';
 import { mock } from './mock.ts';
 import { radio } from './radio.ts';
+import { roll } from './roll.ts';
 
 const help = {
   definition: {
@@ -33,7 +34,17 @@ const help = {
   },
 } satisfies SlashCommand;
 
-export const commands: SlashCommand[] = [conch, choose, caption, imagine, edit, flip, radio, help];
+export const commands: SlashCommand[] = [
+  conch,
+  choose,
+  caption,
+  imagine,
+  edit,
+  flip,
+  roll,
+  radio,
+  help,
+];
 export const messageCommands: MessageCommand[] = [mock];
 
 export type CommandData =

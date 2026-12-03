@@ -68,6 +68,7 @@ describe('createChatTools', () => {
       'imagine',
       'edit',
       'flip',
+      'roll',
       'radio_play',
       'radio_stop',
       'help',

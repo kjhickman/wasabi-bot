@@ -651,6 +651,11 @@ describe('Commands without a Kind', () => {
   it.each([
     ['/flip', { name: 'flip' }, /^🪙 \*\*(Heads|Tails)\*\*!$/],
     [
+      '/roll',
+      { name: 'roll', options: [{ type: 3, name: 'dice', value: '2d6' }] },
+      /^🎲 2d6: \d \+ \d = \*\*\d+\*\*$/,
+    ],
+    [
       'Mock',
       {
         type: 3,

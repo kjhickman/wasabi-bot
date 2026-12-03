@@ -29,6 +29,7 @@ const EXPECTED_COMMANDS = [
   'help',
   'imagine',
   'radio',
+  'roll',
 ];
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
