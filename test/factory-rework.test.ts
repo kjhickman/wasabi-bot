@@ -22,6 +22,7 @@ type Repo = {
   ci?: { status: string; conclusion: string; attempt: number };
   labels?: string[];
   comments?: { user: string; body: string }[];
+  forkFirst?: boolean;
 };
 
 function decide(repo: Repo, env: Record<string, string> = {}) {
@@ -30,7 +31,10 @@ function decide(repo: Repo, env: Record<string, string> = {}) {
   mkdirSync(bin);
   symlinkSync(fakeGh, join(bin, 'gh'));
   const files = {
-    prs: [{ number: 6 }],
+    prs: [
+      ...(repo.forkFirst ? [{ number: 7, isCrossRepository: true }] : []),
+      { number: 6, isCrossRepository: false },
+    ],
     pr: { headRefName: repo.branch ?? 'factory/issue-4', headRefOid: sha, state: 'OPEN' },
     statuses: repo.review ? [{ context: 'factory/review', state: repo.review }] : [],
     runs: [repo.ci ?? { status: 'completed', conclusion: 'success', attempt: 1 }],
@@ -81,16 +85,27 @@ describe('factory rework decision', () => {
     expect(decide({ review: 'failure', ci }).writes).toEqual([]);
   });
 
-  it('leaves a first CI failure to its rerun', () => {
-    const ci = { status: 'completed', conclusion: 'failure', attempt: 1 };
+  it.each(['failure', 'timed_out'])('leaves a first CI %s to its rerun', (conclusion) => {
+    const ci = { status: 'completed', conclusion, attempt: 1 };
     expect(decide({ review: 'success', ci }).writes).toEqual([]);
   });
 
-  it('reworks a CI failure that its rerun repeated', () => {
-    const ci = { status: 'completed', conclusion: 'failure', attempt: 2 };
+  it.each(['failure', 'timed_out'])('reworks a CI %s that its rerun repeated', (conclusion) => {
+    const ci = { status: 'completed', conclusion, attempt: 2 };
     const { writes } = decide({ review: 'success', ci });
     expect(writes[0]).toBe('issue edit 4 --add-label factory:rework');
-    expect(writes[1]).toContain('CI failed on a rerun too');
+    expect(writes[1]).toContain(`CI ended ${conclusion} on a rerun too`);
+  });
+
+  it('reworks CI that could not start without waiting for a rerun', () => {
+    const ci = { status: 'completed', conclusion: 'startup_failure', attempt: 1 };
+    const { writes } = decide({ review: 'success', ci });
+    expect(writes[1]).toContain('CI ended startup_failure');
+  });
+
+  it('leaves a cancelled CI run alone', () => {
+    const ci = { status: 'completed', conclusion: 'cancelled', attempt: 1 };
+    expect(decide({ review: 'success', ci }).writes).toEqual([]);
   });
 
   it('does nothing when the review is clean and CI passed', () => {
@@ -101,7 +116,7 @@ describe('factory rework decision', () => {
     expect(decide({ review: 'failure', comments: [round(1, sha)] }).writes).toEqual([]);
   });
 
-  it.each(['factory:working', 'factory:rework', 'factory:needs-human'])(
+  it.each(['factory:working', 'factory:rework', 'factory:blocked', 'factory:needs-human'])(
     'leaves an issue labeled %s alone',
     (label) => {
       expect(decide({ review: 'failure', labels: [label] }).writes).toEqual([]);
@@ -131,6 +146,11 @@ describe('factory rework decision', () => {
     const { log, writes } = decide({ review: 'failure' }, { DRY_RUN: 'true' });
     expect(writes).toEqual([]);
     expect(log).toContain('Would run: gh issue edit 4');
+  });
+
+  it('finds the factory PR when a fork PR shares its branch name', () => {
+    const { writes } = decide({ review: 'failure', forkFirst: true });
+    expect(writes[1]).toMatch(/^pr comment 6 /);
   });
 
   it('ignores PRs outside factory branches', () => {

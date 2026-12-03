@@ -19,7 +19,8 @@ act() {
 
 pr=${PR:-}
 if [ -z "$pr" ]; then
-  pr=$(gh pr list --repo "$repo" --head "${BRANCH:?}" --state open --json number --jq '.[0].number // empty')
+  pr=$(gh pr list --repo "$repo" --head "${BRANCH:?}" --state open --json number,isCrossRepository \
+    --jq 'map(select(.isCrossRepository | not))[0].number // empty')
 fi
 if [ -z "$pr" ]; then
   echo "No open PR for ${BRANCH:-}."
@@ -49,13 +50,16 @@ fi
 
 reasons=()
 [ "$review" = failure ] && reasons+=("the factory review has findings")
-if [ "$ci_conclusion" = failure ]; then
-  if [ "$ci_attempt" -lt 2 ]; then
-    echo "CI failed on its first attempt; its rerun decides."
-    exit 0
-  fi
-  reasons+=("CI failed on a rerun too")
-fi
+case "$ci_conclusion" in
+  success | skipped | neutral | cancelled) ;;
+  failure | timed_out)
+    if [ "$ci_attempt" -lt 2 ]; then
+      echo "CI ended $ci_conclusion on its first attempt; its rerun decides."
+      exit 0
+    fi
+    reasons+=("CI ended $ci_conclusion on a rerun too") ;;
+  *) reasons+=("CI ended $ci_conclusion") ;;
+esac
 if [ "${#reasons[@]}" -eq 0 ]; then
   echo "Nothing to rework."
   exit 0
@@ -65,7 +69,7 @@ why=${why% and }
 
 labels=$(gh issue view "$issue" --repo "$repo" --json labels --jq '[.labels[].name] | join(",")')
 case ",$labels," in
-  *,factory:working,* | *,factory:rework,* | *,factory:needs-human,*)
+  *,factory:working,* | *,factory:rework,* | *,factory:blocked,* | *,factory:needs-human,*)
     echo "Issue #$issue is already labeled $labels."
     exit 0 ;;
 esac
