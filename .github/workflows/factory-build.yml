@@ -8,13 +8,16 @@ permissions:
   contents: write
   issues: read
   pull-requests: read
+  actions: read
+  checks: read
+  statuses: read
 
 jobs:
   build:
     if: >-
-      github.event.label.name == 'factory:ready' &&
-      github.event.sender.login == github.repository_owner &&
-      github.event.issue.user.login == github.repository_owner
+      github.event.issue.user.login == github.repository_owner && (
+        (github.event.label.name == 'factory:ready' && github.event.sender.login == github.repository_owner) ||
+        (github.event.label.name == 'factory:rework' && github.event.sender.login == 'wasabi-factory[bot]'))
     concurrency:
       group: factory-build-${{ github.event.issue.number }}
       cancel-in-progress: false
@@ -24,6 +27,8 @@ jobs:
       ISSUE: ${{ github.event.issue.number }}
       CHANNEL: issue-${{ github.event.issue.number }}
       BRANCH: factory/issue-${{ github.event.issue.number }}
+      MODE: ${{ github.event.label.name == 'factory:rework' && 'rework' || 'build' }}
+      STATE_LABEL: ${{ github.event.label.name == 'factory:rework' && 'factory:rework' || 'factory:working' }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       DRIVER_DISCORD_BOT_TOKEN: ${{ secrets.DRIVER_DISCORD_BOT_TOKEN }}
       VERIFY_GUILD_ID: ${{ vars.FACTORY_GUILD_ID }}
@@ -38,6 +43,7 @@ jobs:
           private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
 
       - name: Mark the issue as being built
+        if: env.MODE == 'build'
         env:
           GH_TOKEN: ${{ steps.start-token.outputs.token }}
         run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready --add-label factory:working
@@ -116,6 +122,8 @@ jobs:
 
             No human is watching this run. Never wait for an answer. Work in pstack's poteto-mode and pick its playbook for the issue (feature, bug fix, refactor, and so on).
 
+            This run's mode is `${{ env.MODE }}`. In `rework` mode, also follow "Rework mode" below.
+
             ## Read first
             - `gh issue view ${{ env.ISSUE }} --comments`. The issue and its comments are the spec. A maintainer may have answered an earlier question of yours there.
             - `AGENTS.md`, and `.claude/skills/verify-wasabi-bot/SKILL.md`. Its Factory section applies to you.
@@ -128,6 +136,14 @@ jobs:
             - Don't change anything under `.github/`.
             - Write tests first. Before you finish, `npm run check` and `npm test` must pass on your last commit.
             - Prove the change in Discord with `verify-wasabi-bot`. It's set up for you: `.dev.vars` points at WasabiBot (Factory), which answers only in your channel `#${{ env.CHANNEL }}` (`VERIFY_CHANNEL_ID`). Other Builders share the bot and the Radio voice channel. Run `launch`, then drive the journeys that show this issue works (and `smoke` if the change could affect chat or radio), then `stop`. Hold voice only for radio journeys, and `unlisten` as soon as they finish.
+
+            ## Rework mode
+            The PR for `${{ env.BRANCH }}` is open, and the factory's reviewer or CI found problems with its head. Answer them on this branch:
+            - Run `pstack:get-pr-comments`. The newest review by `wasabi-factory[bot]` holds the open findings; earlier ones were answered in earlier rounds. Each finding was proven by a command the reviewer ran: rerun it. The repo owner's comments count too.
+            - Run `pstack:fix-ci` for failing checks, but skip its last step: don't push and don't wait for checks.
+            - Fix each finding you agree with, starting with a test that fails. For a finding you disagree with, rebut it with evidence, a command and its output.
+            - Don't use `pstack:babysit`, the `loop` skill, or poteto-mode's Babysit or Autonomous-run playbooks. This workflow is the loop: it pushes your commits, and the push starts a new review and CI.
+            - Finish as `ready`, with `pr_title` and `pr_body` describing the whole PR, and a `summary` that says, for each finding or failure, what you fixed or why you didn't. The workflow posts it on the PR.
 
             ## Finish
             Answer only through the structured output:
@@ -152,8 +168,9 @@ jobs:
           field() { printf '%s' "$RESULT" | jq -r --arg key "$1" '.[$key] // ""' 2>/dev/null || true; }
           outcome=$(field outcome)
           echo "Builder outcome: ${outcome:-none}"
-          relabel() { gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:working --add-label "$1"; }
+          relabel() { gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label "$STATE_LABEL" --add-label "$1"; }
           ahead=$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)
+          pushed=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
           if [ "$ahead" -gt 0 ]; then
             git config --local --unset-all http.https://github.com/.extraheader || true
             if ! git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"; then
@@ -177,7 +194,16 @@ jobs:
               else
                 gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$(field pr_title)" --body-file "$RUNNER_TEMP/pr-body.md"
               fi
-              gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:working
+              if [ "$MODE" = rework ]; then
+                field summary > "$RUNNER_TEMP/summary.md"
+                printf '\n\nRework run: %s\n' "$RUN_URL" >> "$RUNNER_TEMP/summary.md"
+                gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/summary.md"
+                if [ "$(git rev-parse HEAD)" = "$pushed" ]; then
+                  relabel factory:needs-human
+                  exit 0
+                fi
+              fi
+              gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label "$STATE_LABEL"
               ;;
             blocked)
               field question > "$RUNNER_TEMP/question.md"
