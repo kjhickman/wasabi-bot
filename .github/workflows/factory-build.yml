@@ -9,16 +9,15 @@ permissions:
   issues: read
   pull-requests: read
 
-concurrency:
-  group: factory-build-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   build:
     if: >-
       github.event.label.name == 'factory:ready' &&
       github.event.sender.login == github.repository_owner &&
       github.event.issue.user.login == github.repository_owner
+    concurrency:
+      group: factory-build-${{ github.event.issue.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
