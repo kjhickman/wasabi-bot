@@ -783,9 +783,7 @@ async function smoke() {
   const results = [];
   await runLane('setup', [['doctor', () => doctor()]], results);
   if (results[0].ok) {
-    await Promise.all(
-      Object.entries(SMOKE_LANES).map(([lane, steps]) => runLane(lane, steps, results)),
-    );
+    for (const [lane, steps] of Object.entries(SMOKE_LANES)) await runLane(lane, steps, results);
   } else {
     for (const [lane, steps] of Object.entries(SMOKE_LANES))
       for (const [name] of steps) results.push({ lane, name, ok: null });
