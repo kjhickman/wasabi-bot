@@ -1,5 +1,5 @@
 name: Factory agent setup
-description: Fetch pstack at its pinned commit and give Claude Code the factory's model sheet.
+description: Fetch pstack at its pinned commit and give Claude Code the factory's model sheet and settings.
 
 outputs:
   marketplace:
@@ -28,3 +28,11 @@ runs:
         mkdir -p ~/.claude
         cp "$GITHUB_ACTION_PATH/../pstack-models.md" ~/.claude/pstack-models.md
         echo "@$HOME/.claude/pstack-models.md" >> ~/.claude/CLAUDE.md
+
+    - name: Keep Claude attribution out of commits and pull requests
+      shell: bash
+      run: |
+        settings=~/.claude/settings.json
+        [ -s "$settings" ] || echo '{}' > "$settings"
+        jq '.attribution = {"commit": "", "pr": ""}' "$settings" > "$settings.tmp"
+        mv "$settings.tmp" "$settings"
