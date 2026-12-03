@@ -174,8 +174,7 @@ jobs:
           ahead=$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)
           pushed=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
           if [ "$ahead" -gt 0 ]; then
-            git config --local --unset-all http.https://github.com/.extraheader || true
-            if ! git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"; then
+            if ! git -c http.https://github.com/.extraheader= push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"; then
               relabel factory:needs-human
               gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "The Builder's commits couldn't be pushed to \`$BRANCH\`. Run: $RUN_URL"
               exit 1
