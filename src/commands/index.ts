@@ -12,6 +12,7 @@ import { conch } from './conch.ts';
 import { flip } from './flip.ts';
 import { edit, imagine } from './image.ts';
 import { mock } from './mock.ts';
+import { qr } from './qr.ts';
 import { radio } from './radio.ts';
 import { roll } from './roll.ts';
 
@@ -42,6 +43,7 @@ export const commands: SlashCommand[] = [
   edit,
   flip,
   roll,
+  qr,
   radio,
   help,
 ];

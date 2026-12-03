@@ -15,14 +15,19 @@
   },
   "dependencies": {
     "hono": "4.13.23",
-    "openai": "7.66.0"
+    "openai": "7.66.0",
+    "qrcode": "1.5.4"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.70.2",
     "@types/node": "24.19.4",
+    "@types/pngjs": "6.0.5",
+    "@types/qrcode": "1.5.6",
     "age-encryption": "0.3.1",
     "discord-api-types": "0.38.62",
+    "jsqr": "1.4.0",
     "miniflare": "5.20261123.1-beta",
+    "pngjs": "5.0.0",
     "tsrs": "7.1.0-beta.tsrs4",
     "vite-plus": "1.8.0",
     "wrangler": "4.168.0"
