@@ -46,14 +46,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Commit as Wasabi Factory
+      - name: Look up Wasabi Factory's git identity
+        id: bot
         env:
           GH_TOKEN: ${{ steps.start-token.outputs.token }}
           BOT: ${{ steps.start-token.outputs.app-slug }}[bot]
         run: |
-          id=$(gh api "/users/$BOT" --jq .id)
-          git config user.name "$BOT"
-          git config user.email "$id+$BOT@users.noreply.github.com"
+          echo "name=$BOT" >> "$GITHUB_OUTPUT"
+          echo "id=$(gh api "/users/$BOT" --jq .id)" >> "$GITHUB_OUTPUT"
+
+      - name: Switch to the issue's branch
+        run: |
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             git fetch -q origin "$BRANCH"
             git switch -q -c "$BRANCH" FETCH_HEAD
@@ -97,6 +100,8 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          bot_name: ${{ steps.bot.outputs.name }}
+          bot_id: ${{ steps.bot.outputs.id }}
           plugin_marketplaces: ${{ steps.setup.outputs.marketplace }}
           plugins: pstack@pstack-claude
           claude_args: >-
