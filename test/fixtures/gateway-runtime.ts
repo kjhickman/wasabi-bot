@@ -1,5 +1,6 @@
 import { Log, LogLevel, Miniflare } from 'miniflare';
-import { build } from 'vite-plus';
+import { builtinModules } from 'node:module';
+import { build, esmExternalRequirePlugin } from 'vite-plus';
 import { assert, expect, vi } from 'vite-plus/test';
 import type { Env } from '../../src/env.ts';
 import type { ResponseInputItem } from '../../src/openai.ts';
@@ -43,6 +44,7 @@ export async function buildWorkers() {
         envFile: false,
         logLevel: 'silent',
         ssr: { noExternal: true },
+        plugins: [esmExternalRequirePlugin({ external: [...builtinModules] })],
         build: {
           ssr: file,
           write: false,
