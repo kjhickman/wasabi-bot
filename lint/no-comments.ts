@@ -6,8 +6,7 @@ const root = join(import.meta.dirname, '..');
 const noComments = defineRule({
   meta: {
     messages: {
-      comment:
-        'Comments are banned. Make the code or a test name say it, or record the decision in docs/adr/ if it passes the bar in .agents/skills/domain-modeling/ADR-FORMAT.md. The delete-comment skill walks through it.',
+      comment: 'Comments are banned. Make the code or a test name say it.',
     },
   },
   create(context) {

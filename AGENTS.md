@@ -1,6 +1,6 @@
 # AGENTS.md
 
-A Discord Gateway bot running on Cloudflare Workers. See `README.md` to run Dev and `docs/operating.md` for Staging and Releases.
+A Discord Gateway bot running on Cloudflare Workers. See `README.md` to run Dev.
 
 ## Stack
 
@@ -22,9 +22,8 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` to run Dev 
 - `src/radio/`: the `Radio` Durable Object, the callback its container uses to reach the Gateway, and Radio Browser lookups
 - `voice/`: the radio's container image and its server, which holds the voice connection and streams the station. It has its own `package.json`; `npm install` at the root installs it too.
 - `lint/`: the `wasabi/no-comments` lint rule
-- `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI), `staging.sh` (start, stop or check Staging's Gateway) and `worktree.sh` (make a worktree for new work)
-- `test/`: Vitest tests and fixtures. When writing tests, read `CODING_STANDARDS.md` for the fakes to use and what to assert.
-- `.github/workflows/agent-*.yml` and `.sandcastle/agent-workflows/`: the software factory, which explores and builds issues, works through a spec's sub-issues and reviews pull requests on GitHub Actions. See `docs/factory.md` for its tasks, labels and guardrails, and how to read a past run.
+- `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI) and `staging.sh` (start, stop or check Staging's Gateway)
+- `test/`: Vitest tests and fixtures
 
 ## Investigating issues
 
@@ -38,28 +37,11 @@ Prod is the `prod` env (Worker `discord-bot-prod`). Use `cf` or `npx wrangler` t
 
 Staging is the `staging` env (Worker `discord-bot-staging`), with its own Discord application. The same commands work with `--env staging`, and `npm run staging -- status` shows its Gateway. Its Gateway is usually Stopped on purpose, and it stops itself 2 hours after a start; don't start it unless the user asks.
 
-Dev records the Worker's traces. When reproducing a bug with `npm run dev`, read `docs/agents/local-explorer.md` to query them.
-
 ## Working here
 
-- Work you'll commit happens in its own worktree, and the main checkout stays on `main`. `npm run worktree -- <branch>` makes one at `.worktrees/<branch>` off a fresh `origin/main`, installs dependencies and links the local `.env.*` and `.dev.vars*` files. It first removes clean worktrees and branches whose PR merged over a day ago. Name the branch `<n>-<slug>` for issue #n, or `<slug>` without one. Commit there, run `/code-review` against `origin/main`, fix its findings in new commits, then push, open a PR (with `Closes #n` for an issue), and stop: the user merges.
 - Verify with `npm run check` and `npm test`; while iterating, `npm run typecheck` and `npx vp test run <file>`.
-- Commit messages are one line starting lowercase: aim for 50 characters, 72 at most, no body. End with `, refs #n` when the work has an issue. The commit-msg hook enforces all but the ref.
-- Write code without comments: carry the why in names and test names. Record a decision in `docs/adr/` only when it passes the bar in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Lint enforces the ban.
+- Commit messages are one line starting lowercase: aim for 50 characters, 72 at most, no body. The commit-msg hook enforces this.
+- Write code without comments: carry the why in names and test names. Lint enforces the ban.
 - Pushing to `main` deploys to Staging. Pushing a `v*` tag on a commit on `main` deploys that Release to Prod. CI verifies the commit first, then runs `npm run deploy -- staging|prod`. Don't create or push tags unless the user asks.
-- Rolling back Prod means running CI on an earlier Release's tag: `gh workflow run ci.yml --ref <tag>`. It works from `v0.2.0` on; see `docs/operating.md`. Only roll back when the user asks.
+- Rolling back Prod means running CI on an earlier Release's tag: `gh workflow run ci.yml --ref <tag>`. It works from `v0.2.0` on. Only roll back when the user asks.
 - Dependencies are pinned to exact versions. When upgrading, pin `wrangler` and `miniflare` to the exact versions `@cloudflare/vite-plugin` depends on, and pin `tsrs` and the `vite` and `vitest` overrides to the versions `vite-plus` depends on. This keeps one copy of each in the tree. `npm ls wrangler miniflare tsrs vitest vite` confirms it.
-
-## Agent skills
-
-### Issue tracker
-
-Issues live in GitHub Issues on `kjhickman/wasabi-bot`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The five default triage labels, each named after its role (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

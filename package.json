@@ -9,7 +9,6 @@
     "test": "vp test run",
     "deploy": "sh scripts/deploy.sh",
     "staging": "sh scripts/staging.sh",
-    "worktree": "sh scripts/worktree.sh",
     "postinstall": "wrangler types --include-env false && npm ci --prefix voice --no-audit --no-fund",
     "prepare": "vp config --no-agent"
   },
@@ -18,15 +17,13 @@
     "openai": "7.66.0"
   },
   "devDependencies": {
-    "@ai-hero/sandcastle": "0.17.0",
     "@cloudflare/vite-plugin": "1.70.2",
     "@types/node": "24.19.4",
     "discord-api-types": "0.38.62",
     "miniflare": "5.20261123.1-beta",
     "tsrs": "7.1.0-beta.tsrs4",
     "vite-plus": "1.8.0",
-    "wrangler": "4.168.0",
-    "zod": "4.6.7"
+    "wrangler": "4.168.0"
   },
   "overrides": {
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
