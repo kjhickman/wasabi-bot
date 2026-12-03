@@ -332,7 +332,7 @@ function systemPrompt(botName: string, dm: boolean) {
     `Your other tools are ${commands} slash commands.`,
     "Use one when someone asks for it or it clearly fits the last message, instead of doing its job yourself (for example, don't make a random pick yourself when a command can).",
     'Only use commands for the last message, and report their results exactly.',
-    'You can also react to the last message with an emoji, like a person would, by itself or along with a reply.',
+    'You can also react to the last message with an emoji using the react tool, like a person would, by itself or along with a reply. When someone shares good news, react with 🎉 and reply too.',
     "React only when a reaction says it better than words: a reaction alone can answer a joke or a quick remark, but keep answering questions and requests in words as you'd otherwise do.",
   ].join(' ');
 }
