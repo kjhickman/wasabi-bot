@@ -117,4 +117,29 @@ describe('/choose', () => {
   ])('rejects too few options for the count: $message', ({ options, message }) => {
     expect(() => pick(options)).toThrow(new CommandError(message));
   });
+
+  it.each<{ options: APIApplicationCommandInteractionDataOption[]; message: string }>([
+    {
+      options: [option(1, 'Halo'), option(2, ' Halo '), count(2)],
+      message: 'Give me at least 2 options to choose 2 from.',
+    },
+    {
+      options: [option(1, 'Halo'), option(2, 'Halo'), option(3, 'Portal'), count(3)],
+      message: 'Give me at least 3 options to choose 3 from.',
+    },
+    {
+      options: [option(1, 'Halo'), option(2, 'Halo ')],
+      message: 'Give me at least 2 options to choose from.',
+    },
+  ])('counts a repeated option once: $message', ({ options, message }) => {
+    expect(() => pick(options)).toThrow(new CommandError(message));
+  });
+
+  it('never picks a repeated option twice', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+
+    expect(pick([option(1, 'Halo'), option(2, ' Halo'), option(3, 'Portal'), count(2)])).toEqual({
+      content: 'Choosing 2 between: Halo, Portal\nI choose **Halo** and **Portal**!',
+    });
+  });
 });

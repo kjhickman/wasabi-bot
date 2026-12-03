@@ -35,16 +35,17 @@ export const choose = {
   },
 
   execute(data) {
-    const choices: string[] = [];
+    const differentChoices = new Set<string>();
     let count = 1;
     for (const option of data.options ?? []) {
       if (option.type === ApplicationCommandOptionType.String && option.value.trim()) {
-        choices.push(option.value.trim());
+        differentChoices.add(option.value.trim());
       }
       if (option.type === ApplicationCommandOptionType.Integer && option.name === 'count') {
         count = option.value;
       }
     }
+    const choices = [...differentChoices];
 
     if (count === 1) {
       if (choices.length < MIN_OPTIONS) {
