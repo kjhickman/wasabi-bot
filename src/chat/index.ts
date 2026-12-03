@@ -52,7 +52,8 @@ interface Conversation extends ToolContext {
 
 export function addressesBot(message: GatewayMessageCreateDispatchData, bot: APIUser) {
   const isDM = !message.guild_id;
-  return !message.author.bot && (isDM || message.mentions.some((user) => user.id === bot.id));
+  const fromItself = message.author.id === bot.id;
+  return !fromItself && (isDM || message.mentions.some((user) => user.id === bot.id));
 }
 
 export function replyToMessage(message: GatewayMessageCreateDispatchData, options: ChatOptions) {

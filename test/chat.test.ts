@@ -162,9 +162,10 @@ describe('addressesBot', () => {
     ['a person mentions the bot', '1', kyle, [bot], true],
     ['a person mentions someone else', '1', kyle, [sam], false],
     ['nobody is mentioned', '1', kyle, [], false],
-    ['another bot mentions the bot', '1', { ...sam, bot: true }, [bot], false],
+    ['another bot mentions the bot', '1', { ...sam, bot: true }, [bot], true],
+    ['the bot mentions itself', '1', bot, [bot], false],
     ['a person DMs the bot', undefined, kyle, [], true],
-    ['a bot DMs the bot', undefined, { ...sam, bot: true }, [], false],
+    ['a bot DMs the bot', undefined, { ...sam, bot: true }, [], true],
   ])('%s → %s', (_, guild_id, author, mentions, expected) => {
     const message = { guild_id, author, mentions } as unknown as GatewayMessageCreateDispatchData;
     expect(addressesBot(message, bot)).toBe(expected);
