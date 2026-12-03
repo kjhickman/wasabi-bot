@@ -558,7 +558,7 @@ Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).
     const facts = factsFrom(github(change), now);
     const lines = gateComment(decide(facts), facts, null).split('\n');
     expect(lines.slice(0, 2)).toEqual(['<!-- factory-gate -->', heading]);
-    expect(lines.at(-1)).toBe('Evaluated locally.');
+    expect(lines.at(-1)).toMatch(/^\| .* \| risk \| .* \|$/);
   });
 
   it('shows the waiting risk row without a link before any assessment', () => {

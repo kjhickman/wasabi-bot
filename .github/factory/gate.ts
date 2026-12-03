@@ -328,8 +328,7 @@ export function gateComment(decision: Decision, facts: Facts, runUrl: string | n
     '| | Input | Reason |',
     '| --- | --- | --- |',
     ...rows,
-    '',
-    runUrl ? `Evaluated by [this run](${runUrl}).` : 'Evaluated locally.',
+    ...(runUrl ? ['', `Evaluated by [this run](${runUrl}).`] : []),
   ].join('\n');
 }
 
@@ -348,7 +347,7 @@ const riskStates = {
 } as const satisfies Record<string, StatusWrite['state']>;
 
 function isRiskLevel(value: unknown): value is keyof typeof riskStates {
-  return value === 'low' || value === 'medium' || value === 'high';
+  return typeof value === 'string' && Object.hasOwn(riskStates, value);
 }
 
 export function riskStatus(result: unknown): StatusWrite {
