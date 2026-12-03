@@ -48,6 +48,51 @@ jobs:
         if: steps.voice.outputs.changed
         run: docker build --platform linux/amd64 voice
 
+  discord-e2e:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: discord-e2e
+      cancel-in-progress: false
+    env:
+      DRIVER_DISCORD_BOT_TOKEN: ${{ secrets.DRIVER_DISCORD_BOT_TOKEN }}
+      VERIFY_GUILD_ID: ${{ vars.CI_GUILD_ID }}
+      VERIFY_CHANNEL_ID: ${{ vars.CI_CHANNEL_ID }}
+      VERIFY_VOICE_CHANNEL_ID: ${{ vars.CI_VOICE_CHANNEL_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+      - name: Point the bot at WasabiBot (CI)
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.CI_DISCORD_BOT_TOKEN }}
+          GATEWAY_CONTROL_TOKEN: ${{ secrets.CI_GATEWAY_CONTROL_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.CI_OPENAI_API_KEY }}
+        run: |
+          cat > .dev.vars <<EOF
+          DISCORD_BOT_TOKEN=$DISCORD_BOT_TOKEN
+          GATEWAY_CONTROL_TOKEN=$GATEWAY_CONTROL_TOKEN
+          OPENAI_API_KEY=$OPENAI_API_KEY
+          EOF
+      - name: Launch
+        run: node .claude/skills/verify-wasabi-bot/scripts/verify.mjs launch
+      - name: Drive the bot in Discord
+        run: node .claude/skills/verify-wasabi-bot/scripts/verify.mjs smoke
+      - name: Stop
+        if: always()
+        run: node .claude/skills/verify-wasabi-bot/scripts/verify.mjs stop || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: discord-e2e
+          path: .verify/runs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   deploy-staging:
     if: github.ref == 'refs/heads/main'
     needs: verify
