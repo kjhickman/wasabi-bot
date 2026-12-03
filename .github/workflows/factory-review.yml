@@ -82,6 +82,7 @@ jobs:
         id: claude
         env:
           GH_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
@@ -102,7 +103,7 @@ jobs:
             - **Scope:** the PR's commits, `git diff $(git merge-base origin/${{ env.BASE_REF }} HEAD) HEAD`. You're checked out at the PR's head in `${{ github.workspace }}`.
             - **Intent:** read `${{ runner.temp }}/intent.md`. It holds the PR's title and body and every issue the PR closes, with comments. That is the intent; don't ask about it. Read `AGENTS.md` for the repo's rules.
             - **Adversaries:** interrogate starts one per entry on the `interrogate reviewers` line of your pstack model sheet, each in its own git worktree. Worktrees have no `node_modules`, so tell each adversary to run `ln -s ${{ github.workspace }}/node_modules node_modules` in its worktree first. They can run `npm test`, `npx vp test run <file>`, `npm run check` and their own scripts. There are no Discord, Cloudflare or OpenAI credentials here, so findings are proven with tests and scripts, not the live bot. If the Agent tool rejects a model, take interrogate's fallback and record it.
-            - **Wait** until every adversary has reported before you verify. Don't end your turn while one is still running.
+            - Start every adversary in one message so they run at the same time. Background tasks are off in this run, so each `Agent` call returns only when its adversary has reported.
             - Verify each finding by rerunning its command, as interrogate says. Change nothing in the repo: interrogate reports, it never fixes.
 
             Answer only through the structured output:
