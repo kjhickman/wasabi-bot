@@ -62,13 +62,24 @@ jobs:
           echo "id=$(gh api "/users/$BOT" --jq .id)" >> "$GITHUB_OUTPUT"
 
       - name: Switch to the issue's branch
+        id: branch
         run: |
+          start=
+          rebase=false
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             git fetch -q origin "$BRANCH"
             git switch -q -c "$BRANCH" FETCH_HEAD
+            start=$(git rev-parse HEAD)
+            if ! git merge-tree --write-tree origin/main HEAD >/dev/null; then
+              rebase=true
+            elif [ "$MODE" = build ] && ! git merge-base --is-ancestor origin/main HEAD; then
+              rebase=true
+            fi
           else
             git switch -q -c "$BRANCH"
           fi
+          echo "start=$start" >> "$GITHUB_OUTPUT"
+          echo "rebase=$rebase" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v7
         with:
@@ -126,6 +137,8 @@ jobs:
 
             This run's mode is `${{ env.MODE }}`. In `rework` mode, also follow "Rework mode" below.
 
+            This run's rebase flag is `${{ steps.branch.outputs.rebase }}`. When it's `true`, follow "Rebase first" below before anything else.
+
             ## Read first
             - `gh issue view ${{ env.ISSUE }} --comments`. The issue and its comments are the spec. A maintainer may have answered an earlier question of yours there.
             - `AGENTS.md`, and `.claude/skills/verify-wasabi-bot/SKILL.md`. Its Factory section applies to you.
@@ -139,8 +152,17 @@ jobs:
             - Write tests first. Before you finish, `npm run check` and `npm test` must pass on your last commit.
             - Prove the change in Discord with `verify-wasabi-bot`. It's set up for you: `.dev.vars` points at WasabiBot (Factory), which answers only in your channel `#${{ env.CHANNEL }}` (`VERIFY_CHANNEL_ID`). Other Builders share the bot and the Radio voice channel. Run `launch`, then drive the journeys that show this issue works (and `smoke` if the change could affect chat or radio), then `stop`. Hold voice only for radio journeys, and `unlisten` as soon as they finish.
 
+            ## Rebase first
+            `${{ env.BRANCH }}` conflicts with `main`, or an earlier run's commits on it are behind `main`. Before any other work:
+            - Rebase it onto `origin/main` with `pstack:fix-merge-conflicts`. Never merge `main` into it: `main` takes only rebase merges, with a linear history.
+            - Run the rebase non-interactively. Continue it with `GIT_EDITOR=true git rebase --continue`.
+            - Regenerate `package-lock.json` with npm instead of editing its conflicts by hand.
+            - Keep each commit's intent.
+            - Then `npm run check` and `npm test` must pass, and the Discord verification below runs as usual.
+            - If resolving a conflict needs a product decision, run `git rebase --abort` and finish `blocked` with that question.
+
             ## Rework mode
-            The PR for `${{ env.BRANCH }}` is open, and the factory's reviewer or CI found problems with its head. Answer them on this branch:
+            The PR for `${{ env.BRANCH }}` is open, and the factory's reviewer or CI found problems with its head, or it conflicts with `main`. The newest `Rework round` or `Rebase round` comment by `wasabi-factory[bot]` on the PR says which. If it starts with `Rebase round`, the rebase is this round's job, and findings an earlier round answered stay answered. Otherwise, answer the problems on this branch:
             - Run `pstack:get-pr-comments`. The newest review by `wasabi-factory[bot]` holds the open findings; earlier ones were answered in earlier rounds. Each finding was proven by a command the reviewer ran: rerun it. The repo owner's comments count too.
             - Run `pstack:fix-ci` for failing checks, but skip its last step: don't push and don't wait for checks.
             - Fix each finding you agree with, starting with a test that fails. For a finding you disagree with, rebut it with evidence, a command and its output.
@@ -166,17 +188,17 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.publish-token.outputs.token }}
           RESULT: ${{ steps.claude.outputs.structured_output }}
+          START: ${{ steps.branch.outputs.start }}
         run: |
           field() { printf '%s' "$RESULT" | jq -r --arg key "$1" '.[$key] // ""' 2>/dev/null || true; }
           outcome=$(field outcome)
           echo "Builder outcome: ${outcome:-none}"
           relabel() { gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label "$STATE_LABEL" --add-label "$1"; }
           ahead=$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)
-          pushed=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
           if [ "$ahead" -gt 0 ]; then
-            if ! git -c http.https://github.com/.extraheader= push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"; then
+            if ! git -c http.https://github.com/.extraheader= push -q --force-with-lease="refs/heads/$BRANCH:$START" "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"; then
               relabel factory:needs-human
-              gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "The Builder's commits couldn't be pushed to \`$BRANCH\`. Run: $RUN_URL"
+              gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "The Builder's commits couldn't be pushed to \`$BRANCH\`: the branch moved during the run, or the push failed. Run: $RUN_URL"
               exit 1
             fi
           fi
@@ -199,7 +221,7 @@ jobs:
                 field summary > "$RUNNER_TEMP/summary.md"
                 printf '\n\nRework run: %s\n' "$RUN_URL" >> "$RUNNER_TEMP/summary.md"
                 gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/summary.md"
-                if [ "$(git rev-parse HEAD)" = "$pushed" ]; then
+                if [ "$(git rev-parse HEAD)" = "$START" ]; then
                   relabel factory:needs-human
                   exit 0
                 fi
@@ -208,7 +230,7 @@ jobs:
               ;;
             blocked)
               field question > "$RUNNER_TEMP/question.md"
-              printf '\n\nAnswer here, then add `factory:ready` again. Run: %s\n' "$RUN_URL" >> "$RUNNER_TEMP/question.md"
+              printf "\n\nAnswer here, then add \`factory:ready\` again. Run: %s\n" "$RUN_URL" >> "$RUNNER_TEMP/question.md"
               gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/question.md"
               relabel factory:blocked
               ;;
