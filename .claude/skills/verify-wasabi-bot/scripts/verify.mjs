@@ -337,11 +337,17 @@ async function takeVoiceLock(holder) {
   if (!ref) return undefined;
   const tree = git(['mktree'], '');
   const deadline = Date.now() + VOICE_LOCK_WAIT_MS;
+  let releasedBeforeWeLooked = 0;
   for (;;) {
     const commit = git(['commit-tree', tree, '-m', holder]);
     if (pushed([`${commit}:${ref}`])) return { ref, commit };
     const held = voiceLockHolder(ref);
-    if (!held) throw new Error(`Could not push the voice lock ${ref} to origin.`);
+    if (!held) {
+      if (++releasedBeforeWeLooked >= 3)
+        throw new Error(`Could not push the voice lock ${ref} to origin.`);
+      continue;
+    }
+    releasedBeforeWeLooked = 0;
     const heldFor = Date.now() - held.takenAt;
     if (
       heldFor > VOICE_LOCK_STALE_MS &&
