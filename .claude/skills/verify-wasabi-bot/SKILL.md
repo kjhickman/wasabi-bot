@@ -161,6 +161,15 @@ The `discord-e2e` job in `.github/workflows/ci.yml` runs alongside `verify` (no 
 
 All runs share the `discord-e2e` concurrency group, because two runs on the same CI token would both answer every message. GitHub keeps one run going and one waiting, and cancels older waiting runs.
 
+## Factory
+
+The software factory's Builders verify in the **Wasabi Factory** server as **WasabiBot (Factory)**, and several can run at once on that one bot:
+
+- **A channel each.** `H channel open --name issue-<n>` creates (or reuses) a text channel in the Builds category and prints its id. It also deletes channels there older than 6 h, left by runs that never closed them. `H channel close --name issue-<n>` deletes it.
+- **Wasabi answers only there.** Put `ONLY_CHANNEL_ID=<id>` in `.dev.vars` before `launch`, and set `VERIFY_CHANNEL_ID` to the same id. Every copy of Wasabi gets every message on the shared token, so each ignores mentions, DMs and interactions outside its channel. `doctor` fails if the two ids differ. Prod, Staging, Dev and CI leave `ONLY_CHANNEL_ID` unset and answer everywhere.
+- **Voice takes turns.** A bot can be in one voice channel per server, so every run shares the Radio channel. With `VERIFY_VOICE_LOCK_REF=refs/factory/voice-lock`, `listen` pushes that git ref to origin as a lock (a push fails while the ref exists) and `unlisten` or `stop` deletes it. A run waits up to 15 min for the lock, and takes over a lock older than 20 min. Hold voice only for the radio journeys: `unlisten` as soon as they finish.
+- **Config:** `FACTORY_DISCORD_BOT_TOKEN`, `FACTORY_GATEWAY_CONTROL_TOKEN`, `FACTORY_GUILD_ID`, `FACTORY_CATEGORY_ID` and `FACTORY_VOICE_CHANNEL_ID`, in `.env.verify` locally and as repo secrets and variables in CI. Map them onto `.dev.vars` and `VERIFY_*` the way the CI job maps `CI_*`. The driver needs Manage Channels there; WasabiBot (Factory) has Administrator, like WasabiBot (CI).
+
 ## Other targets
 
 Staging and Prod are deployed Workers with their own applications. AGENTS.md has the read-only checks for them. Do not start Staging's Gateway unless the user asks.
