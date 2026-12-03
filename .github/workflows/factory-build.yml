@@ -72,7 +72,9 @@ jobs:
 
       - name: Open this issue's Discord channel
         id: channel
-        run: echo "id=$(node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel open --name "$CHANNEL")" >> "$GITHUB_OUTPUT"
+        run: |
+          id=$(node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel open --name "$CHANNEL")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
       - name: Point the bot at WasabiBot (Factory) in that channel
         env:
