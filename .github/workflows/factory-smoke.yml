@@ -70,6 +70,6 @@ jobs:
           echo "$RESULT" | jq -e '
             (.pstack_skills | any(. == "pstack:poteto-mode") and any(. == "pstack:interrogate"))
             and .poteto_mode_read
-            and (.feature_model | gsub("`"; "")) == "opus @xhigh"
+            and (.feature_model | gsub("`"; "") | sub("^\\s*feature, refactoring:\\s*"; "")) == "opus @xhigh"
             and .session_hook_seen
           ' >/dev/null || { echo "::error::The agent didn't load pstack as expected."; exit 1; }
