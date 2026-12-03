@@ -585,38 +585,39 @@ function transcriptOf(messages) {
     .join('\n');
 }
 
-async function drive(positional, flags) {
-  const instance = current();
-  const text = positional.slice(1).join(' ');
-  if (!flags.label || !text) throw new Error('drive needs --label and the text to say.');
-  const silent = flags.silent === true;
-  const timeoutMs = Number(flags.timeout ?? (silent ? 20 : 180)) * 1_000;
-  const count = Number(flags.count ?? 1);
-  const place = await testPlace(flags);
-  const wasabi = (await discord('/users/@me')).body;
-  const since = snowflake(Date.now() - 1_000);
-  const payload = { content: silent ? text : `<@${wasabi.id}> ${text}` };
+async function postAsDriver(channelId, content, file) {
   let init;
-  if (flags.file) {
+  if (file) {
     const form = new FormData();
-    const name = flags.file.split('/').pop();
-    form.set(
-      'payload_json',
-      JSON.stringify({ ...payload, attachments: [{ id: 0, filename: name }] }),
-    );
-    form.set('files[0]', new Blob([readFileSync(resolve(flags.file))]), name);
+    const name = file.split('/').pop();
+    form.set('payload_json', JSON.stringify({ content, attachments: [{ id: 0, filename: name }] }));
+    form.set('files[0]', new Blob([readFileSync(resolve(file))]), name);
     init = { method: 'POST', body: form };
   } else {
     init = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ content }),
     };
   }
-  const sent = await discord(`/channels/${place.channelId}/messages`, init, driverToken());
+  const sent = await discord(`/channels/${channelId}/messages`, init, driverToken());
   if (!sent.ok)
     throw new Error(`The driver could not post: HTTP ${sent.status} ${JSON.stringify(sent.body)}`);
   console.log(`Driver said (${sent.body.id}): ${sent.body.content}`);
+  return sent.body;
+}
+
+async function drive(positional, flags) {
+  const instance = current();
+  const text = positional.slice(1).join(' ');
+  if (!flags.label || !text) throw new Error('drive needs --label and the text to say.');
+  if (flags.silent === true) return checkSilence(await postUnmentioned(text, flags), flags);
+  const timeoutMs = Number(flags.timeout ?? 180) * 1_000;
+  const count = Number(flags.count ?? 1);
+  const place = await testPlace(flags);
+  const wasabi = (await discord('/users/@me')).body;
+  const since = snowflake(Date.now() - 1_000);
+  const sent = await postAsDriver(place.channelId, `<@${wasabi.id}> ${text}`, flags.file);
 
   const deadline = Date.now() + timeoutMs;
   let messages = [];
@@ -628,38 +629,95 @@ async function drive(positional, flags) {
     messages = page.body.toReversed();
     replies = messages.filter(
       (message) =>
-        message.author.id === wasabi.id &&
-        (silent
-          ? BigInt(message.id) > BigInt(sent.body.id) &&
-            (!message.message_reference || message.message_reference.message_id === sent.body.id)
-          : message.message_reference?.message_id === sent.body.id),
+        message.author.id === wasabi.id && message.message_reference?.message_id === sent.id,
     );
     if (replies.length >= count) break;
   }
   const transcript = transcriptOf(messages);
-  save(instance, flags.label, 'messages.json', {
-    channel: place,
-    since,
-    trigger: sent.body,
-    messages,
-  });
+  save(instance, flags.label, 'messages.json', { channel: place, since, trigger: sent, messages });
   save(instance, flags.label, 'transcript.txt', `${transcript}\n`);
-  await saveTraces(instance, flags.label, since, !silent);
+  await saveTraces(instance, flags.label, since);
   console.log(transcript);
   console.log(`Evidence: ${join(runDir(instance), flags.label)}`);
-  if (silent && replies.length) {
-    throw new Error(`Wasabi spoke after a message that did not mention it: ${replies[0].id}.`);
-  }
-  if (silent) {
-    console.log(`Wasabi stayed silent for ${timeoutMs / 1_000}s, as expected.`);
-    return;
-  }
   if (replies.length < count) {
-    throw new Error(`Wasabi did not reply to ${sent.body.id} within ${timeoutMs / 1_000}s.`);
+    throw new Error(`Wasabi did not reply to ${sent.id} within ${timeoutMs / 1_000}s.`);
   }
   if (flags.expect && !replies.some((reply) => reply.content.includes(flags.expect))) {
     throw new Error(`Wasabi's reply does not contain ${JSON.stringify(flags.expect)}.`);
   }
+}
+
+async function postUnmentioned(text, flags) {
+  const place = await testPlace(flags);
+  const since = snowflake(Date.now() - 1_000);
+  const sent = await postAsDriver(place.channelId, text, flags.file);
+  return {
+    channelId: place.channelId,
+    id: sent.id,
+    since,
+    postedAt: Date.now(),
+    label: flags.label,
+  };
+}
+
+async function checkSilence(post, flags) {
+  const instance = current();
+  const windowMs = Number(flags.timeout ?? 20) * 1_000;
+  const [place, wasabi, driver] = await Promise.all([
+    testPlace({ ...flags, channel: post.channelId }),
+    discord('/users/@me').then(({ body }) => body),
+    discord('/users/@me', {}, driverToken()).then(({ body }) => body),
+  ]);
+  await sleep(Math.max(0, post.postedAt + windowMs - Date.now()));
+  const page = await discord(`/channels/${post.channelId}/messages?after=${post.since}&limit=100`);
+  if (!page.ok) throw new Error(`Reading channel messages: HTTP ${page.status}`);
+  const messages = page.body.toReversed();
+  const later = messages.filter((message) => BigInt(message.id) > BigInt(post.id));
+  const spoke = later.filter(
+    (message) =>
+      message.author.id === wasabi.id &&
+      (!message.message_reference || message.message_reference.message_id === post.id),
+  );
+  const mentions = later
+    .filter(
+      (message) =>
+        message.author.id === driver.id && message.mentions?.some((user) => user.id === wasabi.id),
+    )
+    .map((message) => message.id);
+  const answer = later.find(
+    (message) =>
+      message.author.id === wasabi.id && mentions.includes(message.message_reference?.message_id),
+  );
+
+  const transcript = transcriptOf(messages);
+  save(instance, post.label, 'messages.json', {
+    channel: place,
+    since: post.since,
+    trigger: messages.find((message) => message.id === post.id),
+    messages,
+  });
+  save(instance, post.label, 'transcript.txt', `${transcript}\n`);
+  await saveTraces(instance, post.label, post.since, false);
+  console.log(transcript);
+  console.log(`Evidence: ${join(runDir(instance), post.label)}`);
+  if (spoke.length) {
+    throw new Error(`Wasabi spoke after a message that did not mention it: ${spoke[0].id}.`);
+  }
+  if (mentions.length && !answer) {
+    throw new Error(
+      `Wasabi answered none of the ${mentions.length} mention(s) after ${post.id}, so its silence proves nothing.`,
+    );
+  }
+  const liveness = answer
+    ? { mention: answer.message_reference.message_id, reply: answer.id }
+    : null;
+  console.log(
+    liveness
+      ? `Wasabi was listening: it answered mention ${liveness.mention} with ${liveness.reply}.`
+      : `Liveness unproven: nothing mentioned Wasabi after ${post.id}.`,
+  );
+  console.log(`Wasabi stayed silent for ${windowMs / 1_000}s, as expected.`);
+  return { liveness };
 }
 
 async function voiceStateOf(guildId, userId) {
@@ -874,55 +932,83 @@ async function voice(flags) {
     throw new Error(`Wasabi is still in voice channel ${report.bot.channel_id}.`);
 }
 
-const SMOKE_LANES = {
-  chat: [
+function smokeLanes() {
+  let silentPost;
+  return [
     [
-      'chat-mention',
-      () =>
-        drive(['drive', 'what is 2+2? answer with just the number'], {
-          label: 'chat-mention',
-          expect: '4',
-        }),
+      'chat',
+      [
+        [
+          'chat-mention',
+          () =>
+            drive(['drive', 'what is 2+2? answer with just the number'], {
+              label: 'chat-mention',
+              expect: '4',
+            }),
+        ],
+        [
+          'chat-tool-flip',
+          () =>
+            drive(['drive', 'flip a coin for me'], {
+              label: 'chat-tool-flip',
+              expect: '-# used /flip',
+            }),
+        ],
+      ],
     ],
     [
-      'chat-tool-flip',
-      () =>
-        drive(['drive', 'flip a coin for me'], {
-          label: 'chat-tool-flip',
-          expect: '-# used /flip',
-        }),
+      'silence',
+      [
+        [
+          'chat-ignored-post',
+          async () => {
+            silentPost = await postUnmentioned('hello everyone, just chatting', {
+              label: 'chat-ignored',
+            });
+          },
+        ],
+      ],
     ],
-  ],
-  silence: [
     [
-      'chat-ignored',
-      () =>
-        drive(['drive', 'hello everyone, just chatting'], { label: 'chat-ignored', silent: true }),
+      'radio',
+      [
+        ['radio-listen', () => listen({ label: 'radio' })],
+        [
+          'radio-play',
+          () =>
+            drive(['drive', 'play some jazz on the radio'], {
+              label: 'radio-play',
+              expect: '-# used /radio play',
+            }),
+        ],
+        ['radio-in-voice', () => voice({ label: 'radio-play', expect: 'in' })],
+        [
+          'radio-stop',
+          () =>
+            drive(['drive', 'please stop the radio'], {
+              label: 'radio-stop',
+              expect: 'Stopped the radio.',
+            }),
+        ],
+        ['radio-left-voice', () => voice({ label: 'radio-stop', expect: 'out' })],
+        ['radio-unlisten', () => unlisten({ label: 'radio' })],
+      ],
     ],
-  ],
-  radio: [
-    ['radio-listen', () => listen({ label: 'radio' })],
     [
-      'radio-play',
-      () =>
-        drive(['drive', 'play some jazz on the radio'], {
-          label: 'radio-play',
-          expect: '-# used /radio play',
-        }),
+      'silence',
+      [
+        [
+          'chat-ignored',
+          () => {
+            if (!silentPost)
+              throw new Error('chat-ignored-post failed, so there is no silent message to check.');
+            return checkSilence(silentPost, {});
+          },
+        ],
+      ],
     ],
-    ['radio-in-voice', () => voice({ label: 'radio-play', expect: 'in' })],
-    [
-      'radio-stop',
-      () =>
-        drive(['drive', 'please stop the radio'], {
-          label: 'radio-stop',
-          expect: 'Stopped the radio.',
-        }),
-    ],
-    ['radio-left-voice', () => voice({ label: 'radio-stop', expect: 'out' })],
-    ['radio-unlisten', () => unlisten({ label: 'radio' })],
-  ],
-};
+  ];
+}
 
 async function saveFailureEvidence(name) {
   const instance = current();
@@ -950,8 +1036,8 @@ async function runLane(lane, steps, results) {
     console.log(`\n=== ${lane}: ${name}`);
     const started = Date.now();
     try {
-      await run();
-      results.push({ lane, name, ok: true, ms: Date.now() - started });
+      const recorded = await run();
+      results.push({ lane, name, ok: true, ms: Date.now() - started, ...recorded });
     } catch (error) {
       results.push({ lane, name, ok: false, ms: Date.now() - started, error: error.message });
       await saveFailureEvidence(name).catch((saveError) =>
@@ -968,11 +1054,12 @@ async function smoke() {
   const instance = current();
   const started = Date.now();
   const results = [];
+  const lanes = smokeLanes();
   await runLane('setup', [['doctor', () => doctor()]], results);
   if (results[0].ok) {
-    for (const [lane, steps] of Object.entries(SMOKE_LANES)) await runLane(lane, steps, results);
+    for (const [lane, steps] of lanes) await runLane(lane, steps, results);
   } else {
-    for (const [lane, steps] of Object.entries(SMOKE_LANES))
+    for (const [lane, steps] of lanes)
       for (const [name] of steps) results.push({ lane, name, ok: null });
   }
   const summary = { ms: Date.now() - started, results };

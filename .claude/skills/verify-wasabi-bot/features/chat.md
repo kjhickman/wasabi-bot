@@ -22,7 +22,7 @@ Preconditions:
 
 - **Mention.** Run `H drive --label chat-mention "what is 2+2? answer in one word"`. The transcript shows Wasabi's `[reply to <driver id>]: Four.` (or similar). `spans.json` has `chat outcome=ok` with `dm: false`, `use: counted`, and the driver's `userId`.
 - **History.** Right after the mention, run `H drive --label chat-history "what did I just ask you? quote it"`. The reply refers to 2+2, and the `chat` span's `history` attribute is at least 1.
-- **Ignored.** Run `H drive --label chat-ignored --silent "hello everyone, just chatting"`. The output ends with `Wasabi stayed silent for 20s, as expected.`, and `spans.json` has no `chat` span.
+- **Ignored.** Run `H drive --label chat-ignored --silent "hello everyone, just chatting"`. The output ends with `Liveness unproven: nothing mentioned Wasabi after <driver id>.` and `Wasabi stayed silent for 20s, as expected.`, and `spans.json` has no `chat` span. `H smoke` proves liveness. Its `chat-ignored` check runs after the radio lane and fails if Wasabi answered none of that lane's mentions.
 - **Usage.** Run `H sql --label chat-mention "SELECT kind, user_id, at FROM usage ORDER BY id DESC LIMIT 2"`. The newest rows are `text` rows for the driver's user ID.
 - **DM (human-only).** Run `S=$(H mark)`, ask the person to DM the bot `hi`, then run `H traces --label chat-dm --since $S`. It shows a `chat` span with `dm: true, outcome=ok`. Have the person confirm the reply's text.
 
