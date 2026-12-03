@@ -158,12 +158,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.post-token.outputs.token }}
         run: |
-          head=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
-          if [ "$head" != "$HEAD_SHA" ]; then
-            echo "The PR moved on to $head; a newer review covers it."
-            echo "state=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           verdict=$(printf '%s' "$RESULT" | jq -r '.verdict // ""' 2>/dev/null || true)
           if [ -z "$verdict" ]; then
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "The factory review of $HEAD_SHA didn't finish. Run: $RUN_URL"
@@ -186,10 +180,15 @@ jobs:
                 "<sub>Adversaries: \(.adversaries | map("\(.seat) → \(.model): \(.outcome)") | join("; ")). Run: \($run)</sub>"
               ] | join("\n\n")),
               comments: [.findings[] | select(.path and .line) | {path, line, side: "RIGHT", body: "**\(.title)**\n\n\(repro)"}]
-            }' > "$RUNNER_TEMP/review.json"
+            }
+            | .body |= if length > 60000 then .[:60000] + "\n\n…clipped. The run'"'"'s artifact has the whole result." else . end' > "$RUNNER_TEMP/review.json"
           if ! gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --input "$RUNNER_TEMP/review.json" >/dev/null; then
             echo "::warning::Inline comments were rejected; posting the review without them."
-            jq '.comments = []' "$RUNNER_TEMP/review.json" | gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --input - >/dev/null
+            if ! jq '.comments = []' "$RUNNER_TEMP/review.json" | gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --input - >/dev/null; then
+              echo "state=error" >> "$GITHUB_OUTPUT"
+              echo "description=The review couldn't be posted" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           count=$(printf '%s' "$RESULT" | jq '.findings | length')
           finished=$(printf '%s' "$RESULT" | jq '.finished == true')
@@ -204,12 +203,12 @@ jobs:
             echo "description=Not every adversary reported" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Record the verdict on the head
-        if: steps.post.outputs.state
+      - name: Record the verdict on the reviewed commit
+        if: always() && steps.post-token.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          STATE: ${{ steps.post.outputs.state }}
-          DESCRIPTION: ${{ steps.post.outputs.description }}
+          STATE: ${{ steps.post.outputs.state || 'error' }}
+          DESCRIPTION: ${{ steps.post.outputs.description || 'The review could not be posted' }}
         run: |
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
             -f state="$STATE" -f context=factory/review -f description="$DESCRIPTION" -f target_url="$RUN_URL" >/dev/null
