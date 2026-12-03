@@ -6,6 +6,10 @@ bot=${BOT:-wasabi-factory[bot]}
 cap=${REWORK_CAP:-3}
 dry_run=${DRY_RUN:-false}
 run_url=${RUN_URL:-local run}
+if ! [[ $cap =~ ^[0-9]+$ ]]; then
+  echo "REWORK_CAP must be a whole number, not '$cap'." >&2
+  exit 1
+fi
 
 act() {
   if [ "$dry_run" = true ]; then
@@ -74,8 +78,8 @@ case ",$labels," in
     exit 0 ;;
 esac
 
-rounds=$(gh api --paginate "repos/$repo/issues/$pr/comments" \
-  --jq ".[] | select(.user.login == \"$bot\" and (.body | startswith(\"Rework round \"))) | .body | split(\"\n\")[0]")
+rounds=$(BOT=$bot gh api --paginate "repos/$repo/issues/$pr/comments" \
+  --jq '.[] | select(.user.login == env.BOT and (.body | test("^Rework round [0-9]+ of [0-9]+ for [0-9a-f]{40}:"))) | .body | split("\n")[0]')
 if grep -q "$sha" <<<"$rounds"; then
   echo "A rework already answered $sha."
   exit 0
