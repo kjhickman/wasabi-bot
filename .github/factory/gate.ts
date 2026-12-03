@@ -187,8 +187,12 @@ function judgeState({ open, draft }: Facts): Judgement {
   return pass('the PR is open and ready for review');
 }
 
+function count(amount: number, noun: string) {
+  return `${amount} ${noun}${amount === 1 ? '' : 's'}`;
+}
+
 function judgeSize({ lines, fileCount }: Facts): Judgement {
-  const reason = `${lines} changed lines (limit ${SIZE_LIMITS.lines}), ${fileCount} files (limit ${SIZE_LIMITS.files})`;
+  const reason = `${count(lines, 'changed line')} (limit ${SIZE_LIMITS.lines}), ${count(fileCount, 'file')} (limit ${SIZE_LIMITS.files})`;
   return lines > SIZE_LIMITS.lines || fileCount > SIZE_LIMITS.files ? hold(reason) : pass(reason);
 }
 
@@ -337,20 +341,34 @@ function cell(text: string) {
   return text.replaceAll('|', '\\|').replace(/\s*\n\s*/g, ' ');
 }
 
+const settled = new Set<Status['state']>(['success', 'failure', 'error']);
+
+function headline(decision: Decision, name: string, status: Status) {
+  if (settled.has(status.state)) return status.description;
+  return decision.inputs.find((input) => input.name === name)?.reason ?? '';
+}
+
 export function gateComment(decision: Decision, facts: Facts, runUrl: string | null): string {
-  const rows = decision.inputs.map(({ name, outcome, reason }) => {
-    const link = name === 'risk' && facts.risk.url ? ` ([assessment](${facts.risk.url}))` : '';
-    return `| ${marks[outcome]} | ${name} | ${cell(reason)}${link} |`;
-  });
+  const assessment = facts.risk.url ? ` ([assessment](${facts.risk.url}))` : '';
   return [
     GATE_MARKER,
     `## Factory gate (shadow): ${headings[decision.verdict]}`,
     '',
+    `- **Risk** ${headline(decision, 'risk', facts.risk)}${assessment}`,
+    `- **Door** ${headline(decision, 'door', facts.door)}`,
+    `- **Size** ${count(facts.lines, 'changed line')} in ${count(facts.fileCount, 'file')}`,
+    '',
     `At \`${facts.sha.slice(0, 7)}\`. The Gate is in shadow mode, so it only reports and Kyle still merges by hand.`,
+    '',
+    '<details><summary>Inputs</summary>',
     '',
     '| | Input | Reason |',
     '| --- | --- | --- |',
-    ...rows,
+    ...decision.inputs.map(
+      ({ name, outcome, reason }) => `| ${marks[outcome]} | ${name} | ${cell(reason)} |`,
+    ),
+    '',
+    '</details>',
     ...(runUrl ? ['', `Evaluated by [this run](${runUrl}).`] : []),
   ].join('\n');
 }

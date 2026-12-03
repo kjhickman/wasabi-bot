@@ -608,13 +608,14 @@ describe('gateStatus', () => {
 });
 
 describe('gateComment', () => {
-  it('renders a sticky comment with a row per input and links the risk run', () => {
+  it('leads with the risk, door and size, then folds a row per input away', () => {
     const facts = factsFrom(
       github({
         pull: { changed_files: 2 },
         files: [{ filename: 'src/commands/choose.ts' }, { filename: '.claude/skills/x/SKILL.md' }],
         statuses: [
           { ...riskLow, target_url: 'https://github.com/kjhickman/wasabi-bot/actions/runs/7' },
+          doorTwoWay,
           status('factory/review', 'failure', 'blocker | the lock leaks'),
         ],
       }),
@@ -625,7 +626,13 @@ describe('gateComment', () => {
     ).toBe(`<!-- factory-gate -->
 ## Factory gate (shadow): would hold
 
+- **Risk** low: one command and its tests ([assessment](https://github.com/kjhickman/wasabi-bot/actions/runs/7))
+- **Door** two-way: reverting restores the old /choose
+- **Size** 236 changed lines in 2 files
+
 At \`27e29df\`. The Gate is in shadow mode, so it only reports and Kyle still merges by hand.
+
+<details><summary>Inputs</summary>
 
 | | Input | Reason |
 | --- | --- | --- |
@@ -636,8 +643,10 @@ At \`27e29df\`. The Gate is in shadow mode, so it only reports and Kyle still me
 | ✅ | verify | the check succeeded |
 | ✅ | discord-e2e | the check succeeded |
 | 🛑 | review | failed: "blocker \\| the lock leaks" |
-| ➖ | risk | not assessed: the PR is already held ([assessment](https://github.com/kjhickman/wasabi-bot/actions/runs/7)) |
+| ➖ | risk | not assessed: the PR is already held |
 | ➖ | door | not assessed: the PR is already held |
+
+</details>
 
 Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).`);
   });
@@ -650,18 +659,74 @@ Evaluated by [this run](https://github.com/kjhickman/wasabi-bot/actions/runs/9).
       change: { pull: { draft: true, state: 'closed' as const } },
       heading: '## Factory gate (shadow): would hold',
     },
-  ])('heads a $verdict with "$heading"', ({ change, heading }) => {
+  ])(
+    'heads a $verdict with "$heading" and ends at the table without a run',
+    ({ change, heading }) => {
+      const facts = factsFrom(github(change), now);
+      const lines = gateComment(decide(facts), facts, null).split('\n');
+      expect(lines.slice(0, 2)).toEqual(['<!-- factory-gate -->', heading]);
+      expect(lines.at(-1)).toBe('</details>');
+    },
+  );
+
+  function bullets(change: Change) {
     const facts = factsFrom(github(change), now);
-    const lines = gateComment(decide(facts), facts, null).split('\n');
-    expect(lines.slice(0, 2)).toEqual(['<!-- factory-gate -->', heading]);
-    expect(lines.at(-1)).toMatch(/^\| .* \| door \| .* \|$/);
+    return gateComment(decide(facts), facts, null)
+      .split('\n')
+      .filter((line) => line.startsWith('- **'));
+  }
+
+  it.each([
+    {
+      why: 'nothing is assessed yet',
+      change: { statuses: [reviewPassed] },
+      risk: 'assessing the blast radius',
+      door: 'assessed with the risk',
+    },
+    {
+      why: 'the assessment is running',
+      change: {
+        statuses: [status('factory/risk', 'pending', 'Assessing the blast radius'), reviewPassed],
+      },
+      risk: 'running: "Assessing the blast radius"',
+      door: 'assessed with the risk',
+    },
+    {
+      why: 'the PR is held before any assessment',
+      change: { files: [{ filename: 'package.json' }], statuses: [reviewPassed] },
+      risk: 'not assessed: the PR is already held',
+      door: 'not assessed: the PR is already held',
+    },
+    {
+      why: 'the risk was recorded before doors',
+      change: { statuses: [riskLow, reviewPassed] },
+      risk: 'low: one command and its tests',
+      door: 'reassessing: the risk was recorded without a door',
+    },
+    {
+      why: 'the assessment found no door',
+      change: {
+        statuses: [
+          status('factory/risk', 'error', "The risk assessment didn't finish"),
+          status('factory/door', 'error', 'The risk assessment gave no door'),
+          reviewPassed,
+        ],
+      },
+      risk: "The risk assessment didn't finish",
+      door: 'The risk assessment gave no door',
+    },
+  ])('states the risk and door when $why', ({ change, risk, door }) => {
+    expect(bullets(change).slice(0, 2)).toEqual([`- **Risk** ${risk}`, `- **Door** ${door}`]);
   });
 
-  it('shows the waiting risk row without a link before any assessment', () => {
-    const facts = factsFrom(github({ statuses: [reviewPassed] }), now);
-    expect(gateComment(decide(facts), facts, null)).toContain(
-      '| ⏳ | risk | assessing the blast radius |',
+  it('counts a one-line change in one file in the singular', () => {
+    const facts = factsFrom(
+      github({ pull: { additions: 1, deletions: 0, changed_files: 1 } }),
+      now,
     );
+    const comment = gateComment(decide(facts), facts, null);
+    expect(comment).toContain('\n- **Size** 1 changed line in 1 file\n');
+    expect(comment).toContain('| ✅ | size | 1 changed line (limit 400), 1 file (limit 15) |');
   });
 });
 
