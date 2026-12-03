@@ -34,6 +34,8 @@ function usage() {
         [--file PATH] [--count 1] [--timeout 180]
         [--expect TEXT]       fail unless Wasabi's reply contains TEXT
         [--silent]            post TEXT without the mention and pass only if Wasabi stays silent (20s)
+        [--reaction]          also wait for Wasabi's emoji reaction on the message; with --count 0,
+                              pass only if the reaction was Wasabi's whole answer, with no reply
   listen [--label L]          put the driver bot in the test voice channel and keep it there
   unlisten [--label L]        take the driver bot out of voice
   mark                        print a Discord snowflake for "now"; pass it to await or traces --since
@@ -57,7 +59,7 @@ git ref on origin as a lock until unlisten, so runs sharing a voice channel take
 Evidence lives in .verify/runs/<run-id>/ and survives stop.`);
 }
 
-const SWITCHES = new Set(['silent']);
+const SWITCHES = new Set(['silent', 'reaction']);
 
 function args(argv) {
   const positional = [];
@@ -591,7 +593,10 @@ function transcriptOf(messages) {
       const files = message.attachments?.length
         ? ` [files: ${message.attachments.map((file) => `${file.filename} ${file.content_type}`).join(', ')}]`
         : '';
-      return `${message.timestamp} ${message.id} ${message.author.username}${message.author.bot ? ' (bot)' : ''}${via}: ${message.content}${files}`;
+      const reactions = message.reactions?.length
+        ? ` [reactions: ${message.reactions.map((reaction) => `${reaction.emoji.name}${reaction.me ? ' by Wasabi' : ''}`).join(', ')}]`
+        : '';
+      return `${message.timestamp} ${message.id} ${message.author.username}${message.author.bot ? ' (bot)' : ''}${via}: ${message.content}${files}${reactions}`;
     })
     .join('\n');
 }
@@ -630,28 +635,46 @@ async function drive(positional, flags) {
   const since = snowflake(Date.now() - 1_000);
   const sent = await postAsDriver(place.channelId, `<@${wasabi.id}> ${text}`, flags.file);
 
-  const deadline = Date.now() + timeoutMs;
-  let messages = [];
-  let replies = [];
-  while (Date.now() < deadline) {
-    await sleep(2_000);
+  const readReplies = async () => {
     const page = await discord(`/channels/${place.channelId}/messages?after=${since}&limit=50`);
     if (!page.ok) throw new Error(`Reading channel messages: HTTP ${page.status}`);
-    messages = page.body.toReversed();
-    replies = messages.filter(
+    const messages = page.body.toReversed();
+    const replies = messages.filter(
       (message) =>
         message.author.id === wasabi.id && message.message_reference?.message_id === sent.id,
     );
-    if (replies.length >= count) break;
+    const trigger = messages.find((message) => message.id === sent.id);
+    const reactions = (trigger?.reactions ?? [])
+      .filter((reaction) => reaction.me)
+      .map((reaction) => reaction.emoji.name);
+    return { messages, replies, reactions };
+  };
+  const awaitsReaction = flags.reaction === true;
+
+  const deadline = Date.now() + timeoutMs;
+  let read = { messages: [], replies: [], reactions: [] };
+  while (Date.now() < deadline) {
+    await sleep(2_000);
+    read = await readReplies();
+    if (read.replies.length >= count && (!awaitsReaction || read.reactions.length)) break;
   }
+  await saveTraces(instance, flags.label, since);
+  if (awaitsReaction) read = await readReplies();
+  const { messages, replies, reactions } = read;
   const transcript = transcriptOf(messages);
   save(instance, flags.label, 'messages.json', { channel: place, since, trigger: sent, messages });
   save(instance, flags.label, 'transcript.txt', `${transcript}\n`);
-  await saveTraces(instance, flags.label, since);
   console.log(transcript);
   console.log(`Evidence: ${join(runDir(instance), flags.label)}`);
   if (replies.length < count) {
     throw new Error(`Wasabi did not reply to ${sent.id} within ${timeoutMs / 1_000}s.`);
+  }
+  if (awaitsReaction) {
+    if (!reactions.length) throw new Error(`Wasabi did not react to ${sent.id}.`);
+    console.log(`Wasabi reacted to ${sent.id} with ${reactions.join(' ')}.`);
+    if (count === 0 && replies.length) {
+      throw new Error(`Wasabi replied to ${sent.id} although its reaction was the whole answer.`);
+    }
   }
   if (flags.expect && !replies.some((reply) => reply.content.includes(flags.expect))) {
     throw new Error(`Wasabi's reply does not contain ${JSON.stringify(flags.expect)}.`);

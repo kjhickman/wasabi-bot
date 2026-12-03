@@ -39,7 +39,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Gateway lifecycle](./gateway-lifecycle.md) covers start, the connected status, command sync, driver readiness, and stop.
-- [Chat replies](./chat.md) covers mentions, history, staying silent when not mentioned, and DMs _(human-only)_.
+- [Chat replies](./chat.md) covers mentions, history, emoji reactions, staying silent when not mentioned, and DMs _(human-only)_.
 - [Quick commands](./quick-commands.md) covers `/flip`, `/choose`, `/roll`, `/qr`, and `/help` through chat, plus the direct slash path _(human-only)_.
 - [Model commands](./model-commands.md) covers `/conch`, `/caption`, `/imagine`, and `/edit` through chat, with usage accounting.
 - [Radio](./radio.md) covers playing in the driver's voice channel, staying past the watchdog, switching, and stopping.
