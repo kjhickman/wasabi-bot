@@ -18,7 +18,7 @@ import {
 } from '../discord.ts';
 import type { Runner } from '../commands/runner.ts';
 import { log, preview } from '../log.ts';
-import type { ResponseInputItem, Tool } from '../openai.ts';
+import type { ModelResponse, ResponseInputItem, Tool } from '../openai.ts';
 import type { Usage, Use } from '../usage.ts';
 import type { Histories } from './history.ts';
 
@@ -49,7 +49,7 @@ interface Conversation extends ToolContext {
   dm: boolean;
   channelId: string;
   typing: Typing;
-  addReaction: (emoji: string) => Promise<boolean>;
+  addReaction: (emoji: string, signal: AbortSignal) => Promise<boolean>;
 }
 
 export function addressesBot(message: GatewayMessageCreateDispatchData, bot: APIUser) {
@@ -107,13 +107,13 @@ async function reply(
     histories.record(await sent.json<APIMessage>());
     return true;
   };
-  const addReaction = async (emoji: string) => {
+  const addReaction = async (emoji: string, signal: AbortSignal) => {
     const route = Routes.channelMessageOwnReaction(
       message.channel_id,
       message.id,
       encodeURIComponent(emoji),
     );
-    const refused = await discordFetch(route, { method: 'PUT', token })
+    const refused = await discordFetch(route, { method: 'PUT', token, signal })
       .then((response) => (response.ok ? undefined : responseDetails(response)))
       .catch((error: unknown) => ({ error }));
     if (refused) {
@@ -185,6 +185,17 @@ async function generate(messages: Message[], conversation: Conversation) {
   const used = new Set<string>();
   const files: File[] = [];
   let lastResult: string | undefined;
+  const answer = (words: string, response: ModelResponse) => {
+    const text = words || (files.length ? '' : (lastResult ?? reaction.wordless() ?? ''));
+    if (!text && !files.length && reaction.wordless() === undefined) {
+      const reason = response.incomplete_details?.reason;
+      const output = response.output.map((item) => item.type).join(', ') || 'nothing';
+      throw new Error(
+        `OpenAI returned no text (status ${response.status}${reason ? `: ${reason}` : ''}; output: ${output})`,
+      );
+    }
+    return { content: withNote(text, used), files };
+  };
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
     const response = await use.openai.respond(
@@ -200,29 +211,18 @@ async function generate(messages: Message[], conversation: Conversation) {
       { signal, timeoutMs: RESPONSE_TIMEOUT_MS },
     );
     const calls = response.output.filter((item) => item.type === 'function_call');
-    if (!calls.length) {
-      const text =
-        response.output_text.trim() ||
-        (files.length ? '' : (lastResult ?? reaction.wordless() ?? ''));
-      if (!text && !files.length && reaction.wordless() === undefined) {
-        const reason = response.incomplete_details?.reason;
-        const output = response.output.map((item) => item.type).join(', ') || 'nothing';
-        throw new Error(
-          `OpenAI returned no text (status ${response.status}${reason ? `: ${reason}` : ''}; output: ${output})`,
-        );
-      }
-      return { content: withNote(text, used), files };
-    }
+    if (!calls.length) return answer(response.output_text.trim(), response);
 
     const stopTyping = typing.keepAlive();
     const results = await Promise.all(
       calls.map(async (call) => {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(COMMAND_TIMEOUT_MS)]);
         if (call.name === reactTool.name) {
-          return { ...(await reaction.react(call.arguments)), files: [], callId: call.call_id };
+          const reacted = await reaction.react(call.arguments, deadline);
+          return { ...reacted, files: [], callId: call.call_id };
         }
         const label = chatTools.commandLabel(call.name);
         if (label) used.add(label);
-        const deadline = AbortSignal.any([signal, AbortSignal.timeout(COMMAND_TIMEOUT_MS)]);
         const result = await chatTools.run(call.name, call.arguments, {
           ...conversation,
           signal: deadline,
@@ -233,7 +233,8 @@ async function generate(messages: Message[], conversation: Conversation) {
       }),
     ).finally(stopTyping);
     if (results.every((result) => result.reply !== undefined)) {
-      return { content: withNote(results.map((result) => result.reply).join('\n'), used), files };
+      const words = results.map((result) => result.reply).filter(Boolean);
+      return answer(words.join('\n'), response);
     }
     const outputs = results.map(({ callId, output }): ResponseInputItem => ({
       type: 'function_call_output',
