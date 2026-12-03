@@ -24,6 +24,7 @@ A Discord Gateway bot running on Cloudflare Workers. See `README.md` to run Dev.
 - `lint/`: the `wasabi/no-comments` lint rule
 - `scripts/`: `deploy.sh` (build and deploy Staging or Prod, run by CI) and `staging.sh` (start, stop or check Staging's Gateway)
 - `test/`: Vitest tests and fixtures
+- `.github/factory/` and `.github/workflows/factory-*.yml`: the software factory, where agents run Claude Code with pstack in CI as the Wasabi Factory GitHub App. `factory-smoke.yml` proves an agent can start there.
 
 ## Investigating issues
 
