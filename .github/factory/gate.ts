@@ -15,11 +15,11 @@ export const HELD_PATHS = [
   'src/storage.ts',
   'src/env.ts',
   'scripts/deploy.sh',
+  'e2e/verify.mjs',
   'lint/**',
   'vite.config.ts',
   'AGENTS.md',
 ] as const;
-export const FREE_PATHS = ['.claude/skills/verify-wasabi-bot/features/**'] as const;
 
 const STALE_PENDING_MS = 2 * 60 * 60 * 1000;
 
@@ -202,12 +202,8 @@ function matches(patterns: readonly string[], path: string) {
   );
 }
 
-function isHeld(path: string) {
-  return matches(HELD_PATHS, path) && !matches(FREE_PATHS, path);
-}
-
 function judgePaths({ paths }: Facts): Judgement {
-  const held = [...new Set(paths.filter(isHeld))];
+  const held = [...new Set(paths.filter((path) => matches(HELD_PATHS, path)))];
   return held.length > 0
     ? hold(`touches held paths: ${held.join(', ')}`)
     : pass('touches no held path');

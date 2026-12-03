@@ -14,7 +14,7 @@ Bots cannot invoke application commands and cannot DM other bots, so a few paths
 Everything runs through one helper, which depends on nothing outside the repo:
 
 ```sh
-H() { node .claude/skills/verify-wasabi-bot/scripts/verify.mjs "$@"; }
+H() { node e2e/verify.mjs "$@"; }
 H            # usage
 ```
 
@@ -69,7 +69,7 @@ The driver is the default way to act as a user:
 
 ```sh
 H drive --label <id> "flip a coin for me"
-H drive --label <id> --file .claude/skills/verify-wasabi-bot/fixtures/green-circle.png "caption this image"
+H drive --label <id> --file e2e/fixtures/green-circle.png "caption this image"
 H drive --label <id> --silent "hello everyone"
 H listen                    # the driver joins the voice channel
 H unlisten                  # the driver leaves the voice channel
@@ -87,7 +87,7 @@ Side-effect evidence:
 - `H voice --label <id> [--expect in|out]` saves Wasabi's and the driver's voice channels, plus the Docker containers this run started. With `--expect`, it waits up to 15 s for Wasabi to be in (or out of) the test voice channel and fails if it isn't. Wasabi replies before its container finishes joining or leaving voice.
 - `H traces --label <id> --since $(H mark)` saves spans and logs from a point you marked. `drive` already does this, and it waits up to 15 s for the `chat` span to be written.
 
-Recipes for each feature are in [`features/README.md`](features/README.md). Read the index, then follow the matching feature file.
+Recipes for each feature are in [`e2e/features/README.md`](../../../e2e/features/README.md). Read the index, then follow the matching feature file. The driver, its fixtures and these recipes live in `e2e/`, outside `.claude/`, so agents edit them like any other code.
 
 ## Human-only paths
 

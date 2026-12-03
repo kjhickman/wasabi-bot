@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
-const REPO = resolve(import.meta.dirname, '../../../..');
+const REPO = resolve(import.meta.dirname, '..');
 const VERIFY_DIR = join(REPO, '.verify');
 const CURRENT = join(VERIFY_DIR, 'current.json');
 const DEFAULT_PORT = 5199;

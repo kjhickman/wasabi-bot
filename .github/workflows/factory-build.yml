@@ -95,7 +95,7 @@ jobs:
       - name: Open this issue's Discord channel
         id: channel
         run: |
-          id=$(node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel open --name "$CHANNEL")
+          id=$(node e2e/verify.mjs channel open --name "$CHANNEL")
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
       - name: Point the bot at WasabiBot (Factory) in that channel
@@ -161,7 +161,7 @@ jobs:
 
             ## Rules
             - Follow AGENTS.md: no code comments, one-line lowercase commit messages with no body, exact dependency pins.
-            - Don't change anything under `.github/`. Under `.claude/`, change only `.claude/skills/verify-wasabi-bot/`: when a journey needs the driver to do something new, add it there. Claude Code's Edit and Write tools refuse every path under `.claude/`, so make those changes with Bash, and check the result with `git diff`.
+            - Don't change anything under `.github/` or `.claude/`. When a journey needs the driver to do something new, add it to `e2e/verify.mjs`, and add or update its recipe under `e2e/features/`.
             - Write tests first. Before you finish, `npm run check` and `npm test` must pass on your last commit.
             - Prove the change in Discord with `verify-wasabi-bot`. It's set up for you: `.dev.vars` points at WasabiBot (Factory), which answers only in your channel `#${{ env.CHANNEL }}` (`VERIFY_CHANNEL_ID`). Other Builders share the bot and the Radio voice channel. Run `launch`, then drive the journeys that show this issue works (and `smoke` if the change could affect chat or radio), then `stop`. Hold voice only for radio journeys, and `unlisten` as soon as they finish.
 
@@ -293,8 +293,8 @@ jobs:
       - name: Stop Wasabi and close the channel
         if: always()
         run: |
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs stop || true
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel close --name "$CHANNEL" || true
+          node e2e/verify.mjs stop || true
+          node e2e/verify.mjs channel close --name "$CHANNEL" || true
 
       - name: Redact and encrypt the Builder's session
         id: transcript
