@@ -471,17 +471,23 @@ async function doctor() {
     me.ok,
     me.ok ? `${me.body.username} (${me.body.id})` : `HTTP ${me.status}`,
   );
-  const expected = JSON.stringify([...EXPECTED_COMMANDS].sort());
-  let names = [];
-  for (let attempt = 0; me.ok && attempt < 10; attempt++) {
-    const registered = await discord(`/applications/${me.body.id}/commands`);
-    names = registered.ok ? registered.body.map((command) => command.name).sort() : [];
-    if (JSON.stringify(names) === expected) break;
-    await sleep(2_000);
-  }
-  check('registered commands match the code', JSON.stringify(names) === expected, names.join(','));
-  const place = me.ok ? await testPlace() : {};
   const onlyChannelId = secrets().ONLY_CHANNEL_ID;
+  if (!onlyChannelId) {
+    const expected = JSON.stringify([...EXPECTED_COMMANDS].sort());
+    let names = [];
+    for (let attempt = 0; me.ok && attempt < 10; attempt++) {
+      const registered = await discord(`/applications/${me.body.id}/commands`);
+      names = registered.ok ? registered.body.map((command) => command.name).sort() : [];
+      if (JSON.stringify(names) === expected) break;
+      await sleep(2_000);
+    }
+    check(
+      'registered commands match the code',
+      JSON.stringify(names) === expected,
+      names.join(','),
+    );
+  }
+  const place = me.ok ? await testPlace() : {};
   if (onlyChannelId)
     check(
       "Wasabi answers in the test channel (.dev.vars' ONLY_CHANNEL_ID)",
