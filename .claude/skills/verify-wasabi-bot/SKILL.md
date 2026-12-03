@@ -77,7 +77,7 @@ H unlisten                  # the driver leaves the voice channel
 
 - **`drive`** posts `<@Wasabi> TEXT` as the driver in the test channel, optionally with an attached file. It waits until Wasabi posts a message that replies to that exact message (`--count N` for several, `--timeout` in seconds, 180 by default). Then it saves evidence and prints the transcript and the app spans. If no reply arrives, it exits non-zero.
 - **`drive --expect TEXT`** also fails unless the reply contains TEXT, for example `--expect "-# used /flip"`. Use it whenever the journey has a fixed marker.
-- **`drive --silent`** posts the text _without_ the mention and passes only if Wasabi says nothing for 20 s. Use it for "should not answer" journeys.
+- **`drive --silent`** posts the text _without_ the mention and passes only if Wasabi says nothing for 20 s. Use it for "should not answer" journeys. It reads the channel once, 20 s after the post. Silence proves something only if Wasabi was listening, so the check also looks for later mentions of Wasabi by the driver. If the driver mentioned Wasabi after the silent message and Wasabi answered none of those mentions, the check fails. If Wasabi answered one, it prints that mention and the reply. If nothing mentioned Wasabi, it passes and prints that liveness is unproven.
 - **`listen`** starts a background process that connects the driver to the Gateway and joins the voice channel. It returns once Discord shows the driver in the channel. Wasabi then counts the driver as a listener, and voice lookups for the driver as the caller succeed. **`unlisten`** leaves the channel, and `stop` runs it for you.
 - Chat replies end with `-# used /<command>` when a tool ran. The matching span (`/flip`, `/radio play`, and so on) proves the real command ran.
 
@@ -159,7 +159,24 @@ The `discord-e2e` job in `.github/workflows/ci.yml` runs alongside `verify` (no 
 4. Runs `launch`, then `smoke`, then `stop` and `channel close`, which always run.
 5. Uploads `.verify/runs/` as the `discord-e2e` artifact.
 
-`H smoke` is the fixed gate list. It runs `doctor` first, then three lanes one after another: **chat** (`chat-mention`, `chat-tool-flip`), **silence** (`chat-ignored`), and **radio** (`radio-listen`, `radio-play`, `radio-in-voice`, `radio-stop`, `radio-left-voice`, `radio-unlisten`). The lanes share one channel, and Wasabi reads recent channel history, so a lane running alongside another would see its unanswered requests and act on them. A lane stops at its first failure and skips the rest of its journeys, while the next lanes carry on. `smoke.json` records lane, pass, FAIL, or skip, and the time for each journey. A local run takes about 50–60 s. Run it locally the same way to reproduce a CI failure. To check the CI server from a laptop, use a copy of the repo whose `.dev.vars` holds the CI bot's credentials, open a channel of your own with `H channel open`, and set `ONLY_CHANNEL_ID` and `VERIFY_CHANNEL_ID` to it as CI does. Without `ONLY_CHANNEL_ID`, your copy would also answer in every CI run's channel. When you add a journey, put it in the lane whose state it shares (anything needing voice goes in the radio lane). The silence check ignores Wasabi's replies to other messages, so lanes don't trip it.
+`H smoke` is the fixed gate list. It runs `doctor` first, then these lanes one after another:
+
+1. **chat**: `chat-mention`, `chat-tool-flip`
+2. **silence**: `chat-ignored-post`
+3. **radio**: `radio-listen`, `radio-play`, `radio-in-voice`, `radio-stop`, `radio-left-voice`, `radio-unlisten`
+4. **silence**: `chat-ignored`
+
+The lanes share one channel, and Wasabi reads recent channel history, so a lane running alongside another would see its unanswered requests and act on them. A lane stops at its first failure and skips the rest of its journeys, while the next lanes carry on. `smoke.json` records lane, pass, FAIL, or skip, and the time for each journey. A local run takes about 35–40 s.
+
+The silence check is split in two so that its 20 s window runs during the radio lane instead of after it. `chat-ignored-post` posts the unmentioned message. `chat-ignored` waits until 20 s have passed since that post, then reads the channel once with the `drive --silent` rules. The overlap is safe for three reasons:
+
+- The silent message isn't a request, so the radio lane has nothing to act on when it sees that message in history.
+- Every radio reply references its own trigger, and the check ignores those replies. A radio message with no reference would fail the check. It can't make the check pass.
+- The radio lane's mentions prove that Wasabi was listening. `chat-ignored` fails if Wasabi answered none of them. Its `smoke.json` entry has `liveness` set to the answered mention and the reply, or to `null` when the radio lane posted no mention, for example because `radio-listen` failed.
+
+If `chat-ignored-post` fails, `chat-ignored` fails too, because it has no message to check.
+
+Run `H smoke` locally the same way to reproduce a CI failure. To check the CI server from a laptop, use a copy of the repo whose `.dev.vars` holds the CI bot's credentials, open a channel of your own with `H channel open`, and set `ONLY_CHANNEL_ID` and `VERIFY_CHANNEL_ID` to it as CI does. Without `ONLY_CHANNEL_ID`, your copy would also answer in every CI run's channel. When you add a journey, put it in the lane whose state it shares (anything needing voice goes in the radio lane). The silence check ignores Wasabi's replies to other messages, so lanes don't trip it.
 
 A fresh channel per run also keeps each run's chat history to itself, so one run's requests and replies can't steer the next. Only the radio lane takes turns, through the voice lock, and it holds the lock for about 25 s. The job has no GitHub concurrency group, because a group keeps only one run waiting and cancels the rest.
 
