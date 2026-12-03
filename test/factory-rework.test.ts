@@ -1,0 +1,139 @@
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vite-plus/test';
+
+const script = resolve('.github/factory/rework.sh');
+const fakeGh = resolve('test/fixtures/fake-gh');
+const sha = 'abc123';
+const bot = 'wasabi-factory[bot]';
+
+type Repo = {
+  branch?: string;
+  review?: string;
+  ci?: { status: string; conclusion: string; attempt: number };
+  labels?: string[];
+  comments?: { user: string; body: string }[];
+};
+
+function decide(repo: Repo, env: Record<string, string> = {}) {
+  const state = mkdtempSync(join(tmpdir(), 'fake-gh-'));
+  const bin = join(state, 'bin');
+  mkdirSync(bin);
+  symlinkSync(fakeGh, join(bin, 'gh'));
+  const files = {
+    prs: [{ number: 6 }],
+    pr: { headRefName: repo.branch ?? 'factory/issue-4', headRefOid: sha, state: 'OPEN' },
+    statuses: repo.review ? [{ context: 'factory/review', state: repo.review }] : [],
+    runs: [repo.ci ?? { status: 'completed', conclusion: 'success', attempt: 1 }],
+    issue: { labels: (repo.labels ?? []).map((name) => ({ name })) },
+    comments: (repo.comments ?? []).map(({ user, body }) => ({ user: { login: user }, body })),
+  };
+  for (const [name, value] of Object.entries(files)) {
+    writeFileSync(join(state, `${name}.json`), JSON.stringify(value));
+  }
+  const result = spawnSync('bash', [script], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${bin}:${process.env['PATH']}`,
+      FAKE_GH_STATE: state,
+      GITHUB_REPOSITORY: 'kjhickman/wasabi-bot',
+      BRANCH: 'factory/issue-4',
+      RUN_URL: 'https://run',
+      ...env,
+    },
+  });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  const writesFile = join(state, 'writes');
+  const writes = existsSync(writesFile) ? readFileSync(writesFile, 'utf8').trim().split('\n') : [];
+  return { log: result.stdout, writes };
+}
+
+const round = (n: number, at = `def${n}`) => ({
+  user: bot,
+  body: `Rework round ${n} of 3 for ${at}: the factory review has findings. Run: x`,
+});
+
+describe('factory rework decision', () => {
+  it('starts round 1 when the review has findings and CI passed', () => {
+    const { writes } = decide({ review: 'failure' });
+    expect(writes).toEqual([
+      'issue edit 4 --add-label factory:rework',
+      `pr comment 6 --body Rework round 1 of 3 for ${sha}: the factory review has findings. Run: https://run`,
+    ]);
+  });
+
+  it('waits while the review is still running', () => {
+    expect(decide({ review: 'pending' }).writes).toEqual([]);
+  });
+
+  it('waits while CI is still running', () => {
+    const ci = { status: 'in_progress', conclusion: '', attempt: 1 };
+    expect(decide({ review: 'failure', ci }).writes).toEqual([]);
+  });
+
+  it('leaves a first CI failure to its rerun', () => {
+    const ci = { status: 'completed', conclusion: 'failure', attempt: 1 };
+    expect(decide({ review: 'success', ci }).writes).toEqual([]);
+  });
+
+  it('reworks a CI failure that its rerun repeated', () => {
+    const ci = { status: 'completed', conclusion: 'failure', attempt: 2 };
+    const { writes } = decide({ review: 'success', ci });
+    expect(writes[0]).toBe('issue edit 4 --add-label factory:rework');
+    expect(writes[1]).toContain('CI failed on a rerun too');
+  });
+
+  it('does nothing when the review is clean and CI passed', () => {
+    expect(decide({ review: 'success' }).writes).toEqual([]);
+  });
+
+  it('answers each head only once', () => {
+    expect(decide({ review: 'failure', comments: [round(1, sha)] }).writes).toEqual([]);
+  });
+
+  it.each(['factory:working', 'factory:rework', 'factory:needs-human'])(
+    'leaves an issue labeled %s alone',
+    (label) => {
+      expect(decide({ review: 'failure', labels: [label] }).writes).toEqual([]);
+    },
+  );
+
+  it('counts only its own rework comments as rounds', () => {
+    const comments = [round(1), round(2), { user: 'kjhickman', body: round(3).body }];
+    const { writes } = decide({ review: 'failure', comments });
+    expect(writes[1]).toContain('Rework round 3 of 3');
+  });
+
+  it('hands the PR to a person after the cap', () => {
+    const { writes } = decide({ review: 'failure', comments: [round(1), round(2), round(3)] });
+    expect(writes).toEqual([
+      'issue edit 4 --add-label factory:needs-human',
+      `pr comment 6 --body The factory stopped after 3 rework rounds: at ${sha}, the factory review has findings. The newest factory review and the PR's checks list what's still open. Run: https://run`,
+    ]);
+  });
+
+  it('honors a lower cap', () => {
+    const { writes } = decide({ review: 'failure' }, { REWORK_CAP: '0' });
+    expect(writes[0]).toBe('issue edit 4 --add-label factory:needs-human');
+  });
+
+  it('only describes what it would do in a dry run', () => {
+    const { log, writes } = decide({ review: 'failure' }, { DRY_RUN: 'true' });
+    expect(writes).toEqual([]);
+    expect(log).toContain('Would run: gh issue edit 4');
+  });
+
+  it('ignores PRs outside factory branches', () => {
+    expect(decide({ review: 'failure', branch: 'remove-dependabot' }).writes).toEqual([]);
+  });
+});
