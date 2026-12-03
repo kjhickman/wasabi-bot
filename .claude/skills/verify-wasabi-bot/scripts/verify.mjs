@@ -40,7 +40,7 @@ function usage() {
         [--channel ID] [--contains TEXT] [--timeout 300] [--count 1]
   sql --label L "SELECT ..."  read-only query of the Gateway Durable Object's SQLite, saved as evidence
   voice --label L [--user ID] save Wasabi's and the driver's voice states and this run's radio containers
-        [--expect in|out]     fail unless Wasabi is in (or out of) the test voice channel
+        [--expect in|out]     wait up to 15s for Wasabi to be in (or out of) the test voice channel
   smoke                       run the CI journey list (doctor, chat, a chat tool, radio) and write smoke.json
   traces --label L --since S  save spans and logs captured by the dev server since a mark
   stop                        take the driver out of voice, stop the Gateway, kill the dev server, stop its containers
@@ -682,7 +682,16 @@ async function voice(flags) {
   const instance = current();
   if (!flags.label) throw new Error('voice needs --label.');
   const place = await testPlace(flags);
-  const bot = await discord(`/guilds/${place.guildId}/voice-states/@me`);
+  const botVoiceState = () => discord(`/guilds/${place.guildId}/voice-states/@me`);
+  const reached = (state) =>
+    flags.expect === 'in'
+      ? state.ok && state.body.channel_id === place.voiceChannelId
+      : !(state.ok && state.body.channel_id);
+  let bot = await botVoiceState();
+  for (let i = 0; flags.expect && i < 30 && !reached(bot); i++) {
+    await sleep(500);
+    bot = await botVoiceState();
+  }
   const driverId = instance.driverId ?? (await discord('/users/@me', {}, driverToken())).body.id;
   const driverChannel = await voiceStateOf(place.guildId, driverId);
   const user = flags.user
