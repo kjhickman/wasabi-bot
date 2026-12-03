@@ -1,0 +1,30 @@
+name: Factory agent setup
+description: Fetch pstack at its pinned commit and give Claude Code the factory's model sheet.
+
+outputs:
+  marketplace:
+    description: Path of the local pstack marketplace, for claude-code-action's plugin_marketplaces
+    value: ${{ steps.pstack.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch pstack at its pinned commit
+      id: pstack
+      shell: bash
+      env:
+        PSTACK_REPO: https://github.com/michael-denyer/pstack-claude
+        PSTACK_SHA: 659af623a39f8265119e79eff784bf9338f39d58
+      run: |
+        dir="$RUNNER_TEMP/pstack-claude"
+        git init -q "$dir"
+        git -C "$dir" fetch -q --depth 1 "$PSTACK_REPO" "$PSTACK_SHA"
+        git -C "$dir" checkout -q FETCH_HEAD
+        echo "path=$dir" >> "$GITHUB_OUTPUT"
+
+    - name: Install the factory's pstack model sheet
+      shell: bash
+      run: |
+        mkdir -p ~/.claude
+        cp "$GITHUB_ACTION_PATH/../pstack-models.md" ~/.claude/pstack-models.md
+        echo "@$HOME/.claude/pstack-models.md" >> ~/.claude/CLAUDE.md
