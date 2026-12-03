@@ -19,6 +19,7 @@ export const HELD_PATHS = [
   'vite.config.ts',
   'AGENTS.md',
 ] as const;
+export const FREE_PATHS = ['.claude/skills/verify-wasabi-bot/features/**'] as const;
 
 const STALE_PENDING_MS = 2 * 60 * 60 * 1000;
 
@@ -189,10 +190,14 @@ function judgeSize({ lines, fileCount }: Facts): Judgement {
   return lines > SIZE_LIMITS.lines || fileCount > SIZE_LIMITS.files ? hold(reason) : pass(reason);
 }
 
-function isHeld(path: string) {
-  return HELD_PATHS.some((pattern) =>
+function matches(patterns: readonly string[], path: string) {
+  return patterns.some((pattern) =>
     pattern.endsWith('/**') ? path.startsWith(pattern.slice(0, -2)) : path === pattern,
   );
+}
+
+function isHeld(path: string) {
+  return matches(HELD_PATHS, path) && !matches(FREE_PATHS, path);
 }
 
 function judgePaths({ paths }: Facts): Judgement {
@@ -365,7 +370,6 @@ export function riskStatus(result: unknown): StatusWrite {
   return { state: riskStates[level], description: clip(`${level}: ${summary}`) };
 }
 
-export const LOG_TITLE = 'Gate shadow log';
 const FOLLOWUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type Call = 'merge' | 'hold' | 'wait' | 'none';
@@ -482,15 +486,14 @@ export function logEntryFrom(body: string): LogEntry | null {
   return isEntry ? (value as LogEntry) : null;
 }
 
-export function logIssueIn(
-  issues: { number: number; title: string; user: { login: string }; pull_request?: unknown }[],
+export function logIssueFault(
+  issue: { state: string; user: { login: string }; pull_request?: unknown },
   owner: string,
-): number | null {
-  const issue = issues.find(
-    ({ title, user, pull_request }) =>
-      title === LOG_TITLE && user.login === owner && pull_request === undefined,
-  );
-  return issue?.number ?? null;
+): string | null {
+  if (issue.pull_request !== undefined) return 'is a pull request';
+  if (issue.user.login !== owner) return `was opened by ${issue.user.login}, not ${owner}`;
+  if (issue.state !== 'open') return 'is closed';
+  return null;
 }
 
 type Ctx = {
@@ -630,16 +633,14 @@ function recordRisk(ctx: Ctx, sha: string) {
 }
 
 function findLogIssue(ctx: Ctx): number {
-  const issues = readPages<RawItem[]>(
-    `repos/${ctx.repo}/issues?state=open&creator=${ctx.owner}&per_page=100`,
-  ).flat();
-  const issue = logIssueIn(issues, ctx.owner);
-  if (issue === null) {
-    throw new Error(
-      `There's no open issue titled "${LOG_TITLE}" opened by ${ctx.owner}. Open and pin one, then run this again.`,
-    );
+  const number = Number(process.env['GATE_LOG_ISSUE']);
+  if (!Number.isInteger(number) || number <= 0) {
+    throw new Error("Set GATE_LOG_ISSUE to the number of the Gate's shadow log issue.");
   }
-  return issue;
+  const issue = read<RawItem & { state: string }>(`repos/${ctx.repo}/issues/${number}`);
+  const fault = logIssueFault(issue, ctx.owner);
+  if (fault !== null) throw new Error(`Issue #${number} can't be the Gate's log: it ${fault}.`);
+  return number;
 }
 
 function logComments(ctx: Ctx, issue: number) {
