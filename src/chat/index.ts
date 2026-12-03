@@ -7,6 +7,7 @@ import {
   type GatewayMessageCreateDispatchData,
   type RESTPostAPIChannelMessageJSONBody,
 } from 'discord-api-types/v10';
+import { reactionTo, reactTool } from './reactions.ts';
 import { createChatTools, type ToolContext } from './tools.ts';
 import {
   discordFetch,
@@ -48,6 +49,7 @@ interface Conversation extends ToolContext {
   dm: boolean;
   channelId: string;
   typing: Typing;
+  addReaction: (emoji: string) => Promise<boolean>;
 }
 
 export function addressesBot(message: GatewayMessageCreateDispatchData, bot: APIUser) {
@@ -105,6 +107,22 @@ async function reply(
     histories.record(await sent.json<APIMessage>());
     return true;
   };
+  const addReaction = async (emoji: string) => {
+    const route = Routes.channelMessageOwnReaction(
+      message.channel_id,
+      message.id,
+      encodeURIComponent(emoji),
+    );
+    const refused = await discordFetch(route, { method: 'PUT', token })
+      .then((response) => (response.ok ? undefined : responseDetails(response)))
+      .catch((error: unknown) => ({ error }));
+    if (refused) {
+      log.error('Discord refused the chat reaction', { ...context, emoji, ...refused });
+      return false;
+    }
+    span.setAttribute('reaction', emoji);
+    return true;
+  };
 
   const userId = message.author.id;
   const compose = async (use: Use) => {
@@ -117,6 +135,7 @@ async function reply(
       dm,
       channelId: message.channel_id,
       typing,
+      addReaction,
       runner,
       use,
       userId,
@@ -141,14 +160,19 @@ async function reply(
     return;
   }
   const composed = held.value;
+  if (composed && !composed.content && !composed.files.length) {
+    span.setAttribute('outcome', 'ok');
+    return;
+  }
   const sent = await send(composed?.content ?? FAILURE_REPLY, composed?.files);
   span.setAttribute('outcome', composed && sent ? 'ok' : 'error');
 }
 
 async function generate(messages: Message[], conversation: Conversation) {
-  const { bot, dm, channelId, typing, runner, use, signal } = conversation;
+  const { bot, dm, channelId, typing, addReaction, runner, use, signal } = conversation;
   const chatTools = createChatTools(runner.commands);
-  const tools: Tool[] = [...chatTools.tools, ...HOSTED_TOOLS];
+  const reaction = reactionTo(addReaction);
+  const tools: Tool[] = [...chatTools.tools, reactTool, ...HOSTED_TOOLS];
   const instructions = systemPrompt(displayName(bot), dm);
   const input = messages.flatMap((message): ResponseInputItem[] => {
     const fromBot = message.author.id === bot.id;
@@ -177,8 +201,10 @@ async function generate(messages: Message[], conversation: Conversation) {
     );
     const calls = response.output.filter((item) => item.type === 'function_call');
     if (!calls.length) {
-      const text = response.output_text.trim() || (files.length ? '' : (lastResult ?? ''));
-      if (!text && !files.length) {
+      const text =
+        response.output_text.trim() ||
+        (files.length ? '' : (lastResult ?? reaction.wordless() ?? ''));
+      if (!text && !files.length && reaction.wordless() === undefined) {
         const reason = response.incomplete_details?.reason;
         const output = response.output.map((item) => item.type).join(', ') || 'nothing';
         throw new Error(
@@ -191,6 +217,9 @@ async function generate(messages: Message[], conversation: Conversation) {
     const stopTyping = typing.keepAlive();
     const results = await Promise.all(
       calls.map(async (call) => {
+        if (call.name === reactTool.name) {
+          return { ...(await reaction.react(call.arguments)), files: [], callId: call.call_id };
+        }
         const label = chatTools.commandLabel(call.name);
         if (label) used.add(label);
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(COMMAND_TIMEOUT_MS)]);
@@ -303,5 +332,7 @@ function systemPrompt(botName: string, dm: boolean) {
     `Your other tools are ${commands} slash commands.`,
     "Use one when someone asks for it or it clearly fits the last message, instead of doing its job yourself (for example, don't make a random pick yourself when a command can).",
     'Only use commands for the last message, and report their results exactly.',
+    'You can also react to the last message with an emoji, like a person would, by itself or along with a reply.',
+    "React only when a reaction says it better than words: a reaction alone can answer a joke or a quick remark, but keep answering questions and requests in words as you'd otherwise do.",
   ].join(' ');
 }

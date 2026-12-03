@@ -830,6 +830,166 @@ describe('replyToMessage', () => {
   });
 });
 
+describe('Reactions in a Chat Reply', () => {
+  const LAUGH = '/channels/42/messages/9/reactions/%F0%9F%98%82/@me';
+
+  function reactions() {
+    return fetchMock.mock.calls.filter(([url]) => String(url).includes('/reactions/'));
+  }
+
+  function messagePosts() {
+    return calls('/channels/42/messages').filter(
+      ([url, init]) => init?.method === 'POST' && String(url).endsWith('/messages'),
+    );
+  }
+
+  function refuseReactions() {
+    const otherwise = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) =>
+      String(url).includes('/reactions/')
+        ? new Response('{"message": "Missing Permissions", "code": 50013}', { status: 403 })
+        : otherwise(url, init),
+    );
+  }
+
+  it('offers a react tool that can only pick from its fixed list of about 12 emoji', async () => {
+    await replyToMessage(mention, options());
+
+    const react = requests()[0]!.tools.find((tool) => tool.name === 'react') as unknown as {
+      strict: boolean;
+      parameters: { properties: { emoji: { enum: string[] } } };
+    };
+    expect(react.strict).toBe(true);
+    expect(react.parameters.properties.emoji.enum).toEqual(
+      expect.arrayContaining(['😂', '🎉', '❤️', '👀', '🔥']),
+    );
+    expect(react.parameters.properties.emoji.enum.length).toBeGreaterThanOrEqual(10);
+    expect(react.parameters.properties.emoji.enum.length).toBeLessThanOrEqual(14);
+  });
+
+  it('tells the model to react only when it says more than words, and to keep answering questions', async () => {
+    await replyToMessage(mention, options());
+
+    expect(requests()[0]!.instructions).toContain(
+      'React only when a reaction says it better than words',
+    );
+  });
+
+  it.each([
+    ['a server channel', mention],
+    ['a DM', { ...mention, guild_id: undefined, content: 'lol' }],
+  ])(
+    'reacts in %s and sends no message when the reaction is the whole answer, for one text Use',
+    async (_, message) => {
+      respond = () => toolCalls(['react', { emoji: '😂', reaction_is_reply: true }]);
+
+      await replyToMessage(message as GatewayMessageCreateDispatchData, options());
+
+      expect(requests()).toHaveLength(1);
+      expect(reactions()).toHaveLength(1);
+      expect(reactions()[0]![0]).toBe(`https://discord.com/api/v10${LAUGH}`);
+      expect(reactions()[0]![1]).toMatchObject({ method: 'PUT' });
+      expect(messagePosts()).toEqual([]);
+      expect(chatSpan().attributes).toMatchObject({
+        reaction: '😂',
+        use: 'counted',
+        outcome: 'ok',
+      });
+      expect(await usesLeft('text')).toBe(99);
+    },
+  );
+
+  it('reacts and replies, with no used-command note for the reaction', async () => {
+    respond = (request) =>
+      answered(request)
+        ? textResponse('Congrats on the new job!')
+        : toolCalls(['react', { emoji: '🎉', reaction_is_reply: false }]);
+
+    await replyToMessage(mention, options());
+
+    expect(requests()).toHaveLength(2);
+    expect(requests()[1]!.input.at(-1)).toMatchObject({
+      type: 'function_call_output',
+      output: 'Reacted with 🎉.',
+    });
+    expect(reactions()).toHaveLength(1);
+    expect(sentReply().content).toBe('Congrats on the new job!');
+    expect(await usesLeft('text')).toBe(99);
+  });
+
+  it('adds at most one reaction to a message', async () => {
+    respond = (request) =>
+      answered(request)
+        ? textResponse('Ha')
+        : toolCalls(
+            ['react', { emoji: '😂', reaction_is_reply: false }],
+            ['react', { emoji: '🔥', reaction_is_reply: false }],
+          );
+
+    await replyToMessage(mention, options());
+
+    expect(reactions()).toHaveLength(1);
+    expect(requests()[1]!.input.slice(-2)).toMatchObject([
+      { type: 'function_call_output', output: 'Reacted with 😂.' },
+      { type: 'function_call_output', output: expect.stringMatching(/^Error: .*one reaction/) },
+    ]);
+  });
+
+  it('logs a refused reaction and sends the emoji as text when the reaction was the whole answer', async () => {
+    refuseReactions();
+    respond = () => toolCalls(['react', { emoji: '😂', reaction_is_reply: true }]);
+
+    await replyToMessage(mention, options());
+
+    expect(console.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Discord refused the chat reaction' }),
+    );
+    expect(sentReply().content).toBe('😂');
+    expect(chatSpan().attributes).toMatchObject({ outcome: 'ok' });
+    expect(chatSpan().attributes).not.toHaveProperty('reaction');
+  });
+
+  it('tells the model a refused reaction failed, so it can answer in words', async () => {
+    refuseReactions();
+    respond = (request) =>
+      answered(request)
+        ? textResponse('Congrats!')
+        : toolCalls(['react', { emoji: '🎉', reaction_is_reply: false }]);
+
+    await replyToMessage(mention, options());
+
+    expect(requests()[1]!.input.at(-1)).toMatchObject({
+      output: expect.stringMatching(/^Error: /),
+    });
+    expect(sentReply().content).toBe('Congrats!');
+  });
+
+  it('sends the emoji as text when the model adds no words after a refused reaction', async () => {
+    refuseReactions();
+    respond = (request) =>
+      answered(request)
+        ? textResponse('')
+        : toolCalls(['react', { emoji: '🎉', reaction_is_reply: false }]);
+
+    await replyToMessage(mention, options());
+
+    expect(sentReply().content).toBe('🎉');
+  });
+
+  it('sends nothing when the model adds no words after a reaction that landed', async () => {
+    respond = (request) =>
+      answered(request)
+        ? textResponse('')
+        : toolCalls(['react', { emoji: '🎉', reaction_is_reply: false }]);
+
+    await replyToMessage(mention, options());
+
+    expect(reactions()).toHaveLength(1);
+    expect(messagePosts()).toEqual([]);
+    expect(chatSpan().attributes).toMatchObject({ reaction: '🎉', outcome: 'ok' });
+  });
+});
+
 describe('prompt_cache_key on Chat Replies', () => {
   it('sends one key for a channel on every model call, and another key for a different channel', async () => {
     respond = (request) =>
