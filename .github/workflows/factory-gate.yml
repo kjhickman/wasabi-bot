@@ -63,8 +63,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          app-id: ${{ vars.WASABI_AGENT_APP_ID }}
+          private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
       - name: Decide on the PR's head
         id: gate
+        env:
+          MERGE_TOKEN: ${{ steps.token.outputs.token }}
+          AUTO_MERGE: ${{ vars.FACTORY_AUTO_MERGE }}
         run: |
           flags=()
           [ "$PUBLISH" = true ] && flags+=(--publish)
@@ -218,7 +226,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          app-id: ${{ vars.WASABI_AGENT_APP_ID }}
+          private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
       - name: Decide again with the risk recorded
+        env:
+          MERGE_TOKEN: ${{ steps.token.outputs.token }}
+          AUTO_MERGE: ${{ vars.FACTORY_AUTO_MERGE }}
         run: node .github/factory/gate.ts evaluate "$PR" --publish
 
   log:
@@ -251,6 +267,9 @@ jobs:
           node-version-file: package.json
       - name: Log the Gate's last call against the outcome
         run: node .github/factory/gate.ts log "$PR" --publish
+      - name: Remove the factory labels left on a merged PR's issue
+        if: always()
+        run: node .github/factory/gate.ts tidy "$PR" --publish
 
   followups:
     if: github.event_name == 'schedule'

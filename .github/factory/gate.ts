@@ -38,7 +38,7 @@ export type RawPull = {
   base: { repo: { full_name: string; owner: { login: string } } };
 };
 export type RawFile = { filename: string; previous_filename?: string };
-export type RawIssue = { number: number; user: { login: string } };
+export type RawIssue = { number: number; user: { login: string }; labels: { name: string }[] };
 export type RawCheckRun = { id: number; name: string; status: string; conclusion: string | null };
 export type RawStatus = {
   context: string;
@@ -75,7 +75,7 @@ export type Facts = {
   author: string;
   branch: string;
   fork: boolean;
-  issue: { number: number; author: string } | null;
+  issue: { number: number; author: string; labels: string[] } | null;
   owner: string;
   lines: number;
   fileCount: number;
@@ -89,7 +89,17 @@ export type Facts = {
 export type Outcome = 'pass' | 'hold' | 'wait' | 'skip';
 export type Verdict = 'merge' | 'hold' | 'wait';
 export type Input = { name: string; outcome: Outcome; reason: string };
-export type Decision = { verdict: Verdict; needsRisk: boolean; inputs: Input[] };
+export type Decision = {
+  verdict: Verdict;
+  needsRisk: boolean;
+  needsHuman: boolean;
+  inputs: Input[];
+};
+export type AutoMerge = 'on' | 'off';
+
+export function autoMergeFrom(value: string | undefined): AutoMerge {
+  return value === 'on' ? 'on' : 'off';
+}
 
 export function issueNumberOf(branch: string): number | null {
   const match = /^factory\/issue-(\d+)$/.exec(branch);
@@ -106,7 +116,11 @@ export function factsFrom(raw: Raw, now: Date): Facts {
     author: pull.user.login,
     branch: pull.head.ref,
     fork: pull.head.repo?.full_name !== pull.base.repo.full_name,
-    issue: raw.issue && { number: raw.issue.number, author: raw.issue.user.login },
+    issue: raw.issue && {
+      number: raw.issue.number,
+      author: raw.issue.user.login,
+      labels: raw.issue.labels.map(({ name }) => name),
+    },
     owner: pull.base.repo.owner.login,
     lines: pull.additions + pull.deletions,
     fileCount: pull.changed_files,
@@ -144,11 +158,25 @@ export function statusFrom(statuses: RawStatus[], context: string, now: Date): S
   };
 }
 
-type Judgement = { outcome: Outcome; reason: string; needsRisk?: boolean };
+type Judgement = {
+  outcome: Outcome;
+  reason: string;
+  needsRisk?: boolean;
+  answeredBy?: 'rework';
+};
 type Rule = { name: string; judge: (facts: Facts, earlier: readonly Input[]) => Judgement };
 
 const pass = (reason: string): Judgement => ({ outcome: 'pass', reason });
 const hold = (reason: string): Judgement => ({ outcome: 'hold', reason });
+const reworkHold = (reason: string): Judgement => ({ ...hold(reason), answeredBy: 'rework' });
+
+const REWORKED_CONCLUSIONS = new Set([
+  'failure',
+  'timed_out',
+  'cancelled',
+  'startup_failure',
+  'action_required',
+]);
 const wait = (reason: string): Judgement => ({ outcome: 'wait', reason });
 const skip = (reason: string): Judgement => ({ outcome: 'skip', reason });
 
@@ -222,7 +250,9 @@ function checkRule(name: CheckName): Rule {
         case 'missing':
           return wait("the check hasn't started");
         case 'failure':
-          return hold(`the check ended ${check.conclusion}`);
+          return (REWORKED_CONCLUSIONS.has(check.conclusion) ? reworkHold : hold)(
+            `the check ended ${check.conclusion}`,
+          );
       }
     },
   };
@@ -237,6 +267,7 @@ function judgeReview({ review }: Facts): Judgement {
     case 'none':
       return wait('no review yet');
     case 'failure':
+      return reworkHold(quote(review));
     case 'error':
       return hold(quote(review));
   }
@@ -282,17 +313,19 @@ const rules: Rule[] = [
 export function decide(facts: Facts): Decision {
   const inputs: Input[] = [];
   let needsRisk = false;
+  let needsHuman = false;
   for (const { name, judge } of rules) {
     const judgement = judge(facts, inputs);
     inputs.push({ name, outcome: judgement.outcome, reason: judgement.reason });
     needsRisk ||= judgement.needsRisk === true;
+    needsHuman ||= judgement.outcome === 'hold' && judgement.answeredBy !== 'rework';
   }
   const verdict = inputs.some(({ outcome }) => outcome === 'hold')
     ? 'hold'
     : inputs.some(({ outcome }) => outcome === 'wait')
       ? 'wait'
       : 'merge';
-  return { verdict, needsRisk, inputs };
+  return { verdict, needsRisk, needsHuman, inputs };
 }
 
 export const GATE_MARKER = '<!-- factory-gate -->';
@@ -314,22 +347,52 @@ function namesWith(decision: Decision, outcome: Outcome) {
     .join(', ');
 }
 
-export function gateStatus(decision: Decision): StatusWrite {
+const statusLeads = {
+  off: { merge: 'Would merge:', hold: 'Would hold:' },
+  on: { merge: 'Merging:', hold: 'Holding:' },
+} satisfies Record<AutoMerge, Record<'merge' | 'hold', string>>;
+
+export function gateStatus(decision: Decision, mode: AutoMerge): StatusWrite {
+  const leads = statusLeads[mode];
   switch (decision.verdict) {
     case 'merge':
-      return { state: 'success', description: 'Would merge: every input passes' };
+      return { state: 'success', description: `${leads.merge} every input passes` };
     case 'hold':
-      return { state: 'failure', description: clip(`Would hold: ${namesWith(decision, 'hold')}`) };
+      return {
+        state: 'failure',
+        description: clip(`${leads.hold} ${namesWith(decision, 'hold')}`),
+      };
     case 'wait':
       return { state: 'pending', description: clip(`Waiting on ${namesWith(decision, 'wait')}`) };
   }
 }
 
+const titles = {
+  off: 'Factory gate (shadow)',
+  on: 'Factory gate',
+} satisfies Record<AutoMerge, string>;
+
 const headings = {
-  merge: 'would merge',
-  hold: 'would hold',
-  wait: 'waiting',
-} satisfies Record<Verdict, string>;
+  off: { merge: 'would merge', hold: 'would hold', wait: 'waiting' },
+  on: { merge: 'merging', hold: 'holding', wait: 'waiting' },
+} satisfies Record<AutoMerge, Record<Verdict, string>>;
+
+type NextStep = 'shadow' | 'merge' | 'person' | 'rework' | 'wait';
+
+const nextSteps = {
+  shadow: 'The Gate is in shadow mode, so it only reports and Kyle still merges by hand.',
+  merge: 'Auto-merge is on, so the Gate is merging this head into `main` now.',
+  person:
+    'Auto-merge is on, but only a person can clear this hold, so the issue gets `factory:needs-human`.',
+  rework: 'Auto-merge is on, and the rework loop answers this hold before the Gate decides again.',
+  wait: 'Auto-merge is on, so the Gate merges the PR once every input passes.',
+} satisfies Record<NextStep, string>;
+
+function nextStep(decision: Decision, mode: AutoMerge): NextStep {
+  if (mode === 'off') return 'shadow';
+  if (decision.verdict === 'hold') return decision.needsHuman ? 'person' : 'rework';
+  return decision.verdict;
+}
 
 const marks = { pass: '✅', hold: '🛑', wait: '⏳', skip: '➖' } satisfies Record<Outcome, string>;
 
@@ -344,17 +407,22 @@ function headline(decision: Decision, name: string, status: Status) {
   return decision.inputs.find((input) => input.name === name)?.reason ?? '';
 }
 
-export function gateComment(decision: Decision, facts: Facts, runUrl: string | null): string {
+export function gateComment(
+  decision: Decision,
+  facts: Facts,
+  mode: AutoMerge,
+  runUrl: string | null,
+): string {
   const assessment = facts.risk.url ? ` ([assessment](${facts.risk.url}))` : '';
   return [
     GATE_MARKER,
-    `## Factory gate (shadow): ${headings[decision.verdict]}`,
+    `## ${titles[mode]}: ${headings[mode][decision.verdict]}`,
     '',
     `- **Risk** ${headline(decision, 'risk', facts.risk)}${assessment}`,
     `- **Door** ${headline(decision, 'door', facts.door)}`,
     `- **Size** ${count(facts.lines, 'changed line')} in ${count(facts.fileCount, 'file')}`,
     '',
-    `At \`${facts.sha.slice(0, 7)}\`. The Gate is in shadow mode, so it only reports and Kyle still merges by hand.`,
+    `At \`${facts.sha.slice(0, 7)}\`. ${nextSteps[nextStep(decision, mode)]}`,
     '',
     '<details><summary>Inputs</summary>',
     '',
@@ -375,6 +443,35 @@ export function gateReport(decision: Decision, facts: Facts): string {
     ...decision.inputs.map(({ name, outcome, reason }) => `${name}: ${outcome}, ${reason}`),
     `verdict: ${decision.verdict}`,
   ].join('\n');
+}
+
+export type Action =
+  | { kind: 'merge'; pr: number; sha: string }
+  | { kind: 'add-label' | 'remove-label'; issue: number; label: string };
+
+function converge(issue: NonNullable<Facts['issue']>, label: string, wanted: boolean): Action[] {
+  if (issue.labels.includes(label) === wanted) return [];
+  return [{ kind: wanted ? 'add-label' : 'remove-label', issue: issue.number, label }];
+}
+
+export function actionsFor(decision: Decision, facts: Facts, mode: AutoMerge): Action[] {
+  const merging = mode === 'on' && decision.verdict === 'merge';
+  const needsPerson = mode === 'on' && decision.verdict === 'hold' && decision.needsHuman;
+  const { issue } = facts;
+  const labels = issue
+    ? [
+        ...converge(issue, 'factory:safe', merging),
+        ...(needsPerson ? converge(issue, 'factory:needs-human', true) : []),
+      ]
+    : [];
+  return merging ? [...labels, { kind: 'merge', pr: facts.pr, sha: facts.sha }] : labels;
+}
+
+export function tidyActions({ pull, issue }: Raw): Action[] {
+  if (!pull.merged || !issue) return [];
+  return issue.labels
+    .filter(({ name }) => name.startsWith('factory:'))
+    .map(({ name }) => ({ kind: 'remove-label', issue: issue.number, label: name }));
 }
 
 const riskStates = {
@@ -553,12 +650,13 @@ type RawComment = { id: number; user: { login: string }; body: string };
 type RawCommit = { sha: string; html_url: string; commit: { message: string } };
 type RawItem = Activity['items'][number] & { user: { login: string } };
 
-function gh(args: string[], what: string): string {
+function gh(args: string[], what: string, token?: string): string {
   try {
     return execFileSync('gh', args, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 256 * 1024 * 1024,
+      env: token ? { ...process.env, GH_TOKEN: token } : process.env,
     });
   } catch (error) {
     const stderr = String((error as { stderr?: unknown }).stderr ?? '').trim();
@@ -578,7 +676,19 @@ function shellQuote(arg: string) {
   return /^[\w@%+=:,./[\]-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
 }
 
-function write(ctx: Ctx, method: 'POST' | 'PATCH', path: string, fields: Record<string, string>) {
+function tokenFrom(name: string) {
+  const token = process.env[name];
+  if (!token) throw new Error(`Set ${name} to the token this write needs.`);
+  return token;
+}
+
+function write(
+  ctx: Ctx,
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  path: string,
+  fields: Record<string, string>,
+  tokenVar?: 'MERGE_TOKEN',
+) {
   const args = [
     'api',
     '--method',
@@ -586,8 +696,34 @@ function write(ctx: Ctx, method: 'POST' | 'PATCH', path: string, fields: Record<
     path,
     ...Object.entries(fields).flatMap(([key, value]) => ['-f', `${key}=${value}`]),
   ];
-  if (ctx.publish) gh([...args, '--silent'], `${method} ${path}`);
-  else console.log(`Would run: gh ${args.map(shellQuote).join(' ')}`);
+  const as = tokenVar ? `GH_TOKEN=$${tokenVar} ` : '';
+  if (ctx.publish) gh([...args, '--silent'], `${method} ${path}`, tokenVar && tokenFrom(tokenVar));
+  else console.log(`Would run: ${as}gh ${args.map(shellQuote).join(' ')}`);
+}
+
+function apply(ctx: Ctx, action: Action) {
+  const repo = `repos/${ctx.repo}`;
+  switch (action.kind) {
+    case 'add-label':
+      return write(ctx, 'POST', `${repo}/issues/${action.issue}/labels`, {
+        'labels[]': action.label,
+      });
+    case 'remove-label':
+      return write(
+        ctx,
+        'DELETE',
+        `${repo}/issues/${action.issue}/labels/${encodeURIComponent(action.label)}`,
+        {},
+      );
+    case 'merge':
+      return write(
+        ctx,
+        'PUT',
+        `${repo}/pulls/${action.pr}/merge`,
+        { merge_method: 'rebase', sha: action.sha },
+        'MERGE_TOKEN',
+      );
+  }
 }
 
 function postStatus(ctx: Ctx, sha: string, context: string, status: StatusWrite) {
@@ -648,9 +784,11 @@ function setOutputs(outputs: Record<string, string>) {
 }
 
 function evaluate(ctx: Ctx, pr: number) {
+  const mode = autoMergeFrom(process.env['AUTO_MERGE']);
   const facts = factsFrom(readPull(ctx, pr), ctx.now);
   const decision = decide(facts);
   console.log(gateReport(decision, facts));
+  console.log(`auto-merge: ${mode}`);
   setOutputs({
     verdict: decision.verdict,
     needs_risk: String(decision.needsRisk),
@@ -660,15 +798,22 @@ function evaluate(ctx: Ctx, pr: number) {
     console.log(`PR #${pr} is closed, so the Gate publishes nothing.`);
     return;
   }
-  postStatus(ctx, facts.sha, 'factory/gate', gateStatus(decision));
+  postStatus(ctx, facts.sha, 'factory/gate', gateStatus(decision, mode));
   const sticky = botComments(ctx, pr).find(({ body }) => body.startsWith(GATE_MARKER));
-  upsertComment(ctx, pr, sticky, gateComment(decision, facts, ctx.runUrl));
+  upsertComment(ctx, pr, sticky, gateComment(decision, facts, mode, ctx.runUrl));
   if (decision.needsRisk) {
     postStatus(ctx, facts.sha, 'factory/risk', {
       state: 'pending',
       description: 'Assessing the blast radius',
     });
   }
+  for (const action of actionsFor(decision, facts, mode)) apply(ctx, action);
+}
+
+function tidy(ctx: Ctx, pr: number) {
+  const actions = tidyActions(readPull(ctx, pr));
+  if (actions.length === 0) console.log(`PR #${pr} left no factory label to remove.`);
+  for (const action of actions) apply(ctx, action);
 }
 
 function recordRisk(ctx: Ctx, sha: string) {
@@ -750,7 +895,7 @@ function followups(ctx: Ctx) {
 }
 
 const usage =
-  'Usage: node .github/factory/gate.ts evaluate <pr> | record-risk <sha> | log <pr> | followups [--publish]';
+  'Usage: node .github/factory/gate.ts evaluate <pr> | record-risk <sha> | log <pr> | tidy <pr> | followups [--publish]';
 
 function prNumber(arg: string | undefined) {
   if (!arg || !/^\d+$/.test(arg)) throw new Error(usage);
@@ -766,6 +911,7 @@ const commands = new Map<string, (ctx: Ctx, args: string[]) => void>([
   ['evaluate', (ctx, [pr]) => evaluate(ctx, prNumber(pr))],
   ['record-risk', (ctx, [sha]) => recordRisk(ctx, commitSha(sha))],
   ['log', (ctx, [pr]) => log(ctx, prNumber(pr))],
+  ['tidy', (ctx, [pr]) => tidy(ctx, prNumber(pr))],
   ['followups', (ctx) => followups(ctx)],
 ]);
 
