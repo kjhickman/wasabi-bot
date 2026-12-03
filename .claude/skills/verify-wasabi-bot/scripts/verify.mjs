@@ -1,4 +1,4 @@
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -204,9 +204,10 @@ function otherDevServers(exceptPgid) {
   );
 }
 
-function containers() {
+function containers({ all = false } = {}) {
   try {
-    return execFileSync('docker', ['ps', '--format', '{{.ID}} {{.Image}} {{.Names}}'], {
+    const list = all ? ['ps', '--all'] : ['ps'];
+    return execFileSync('docker', [...list, '--format', '{{.ID}} {{.Image}} {{.Names}}'], {
       encoding: 'utf8',
     })
       .split('\n')
@@ -910,6 +911,27 @@ const SMOKE_LANES = {
   ],
 };
 
+async function saveFailureEvidence(name) {
+  const instance = current();
+  const label = `${name}-failure`;
+  console.log(`\n=== ${name} failed: saving every span, log, and container log since launch`);
+  await saveTraces(instance, label, snowflake(Date.parse(instance.startedAt)), false);
+  const started = (containers({ all: true }) ?? []).filter(
+    (line) => !instance.dockerBefore.includes(line),
+  );
+  for (const line of started) {
+    const [id] = line.split(' ');
+    const output = spawnSync('docker', ['logs', '--timestamps', id], { encoding: 'utf8' });
+    const path = save(
+      instance,
+      label,
+      `container-${id}.log`,
+      `${line}\n${output.stdout ?? ''}${output.stderr ?? ''}`,
+    );
+    console.log(`Container log: ${path}`);
+  }
+}
+
 async function runLane(lane, steps, results) {
   for (const [name, run] of steps) {
     console.log(`\n=== ${lane}: ${name}`);
@@ -919,6 +941,9 @@ async function runLane(lane, steps, results) {
       results.push({ lane, name, ok: true, ms: Date.now() - started });
     } catch (error) {
       results.push({ lane, name, ok: false, ms: Date.now() - started, error: error.message });
+      await saveFailureEvidence(name).catch((saveError) =>
+        console.log(`Couldn't save failure evidence: ${saveError.message}`),
+      );
       for (const [skipped] of steps.slice(steps.findIndex(([step]) => step === name) + 1))
         results.push({ lane, name: skipped, ok: null });
       return;
