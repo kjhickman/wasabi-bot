@@ -153,11 +153,13 @@ If `.verify/current.json` is gone but something still holds the port, or a `veri
 
 The `discord-e2e` job in `.github/workflows/ci.yml` runs alongside `verify` (no `needs`), and deploys don't wait for it. It drives **WasabiBot (CI)** in the **Wasabi CI** server, so CI runs never share a token or a channel with local Dev. Any number of runs go at once, the same way Factory Builders share their bot (see [Factory](#factory)). The job:
 
-1. Opens its own channel, `#ci-<run id>-<attempt>`, in the `CI_CATEGORY_ID` category.
-2. Writes `.dev.vars` from `CI_DISCORD_BOT_TOKEN`, `CI_GATEWAY_CONTROL_TOKEN`, and `CI_OPENAI_API_KEY`, with `ONLY_CHANNEL_ID` set to that channel.
-3. Exports `DRIVER_DISCORD_BOT_TOKEN`, `VERIFY_*` from the `CI_*` variables, and `VERIFY_VOICE_LOCK_REF=refs/ci/voice-lock`.
-4. Runs `launch`, then `smoke`, then `stop` and `channel close`, which always run.
-5. Uploads `.verify/runs/` as the `discord-e2e` artifact.
+1. Starts building the radio image from `voice/Dockerfile` in the background, while `npm ci` runs.
+2. Opens its own channel, `#ci-<run id>-<attempt>`, in the `CI_CATEGORY_ID` category.
+3. Writes `.dev.vars` from `CI_DISCORD_BOT_TOKEN`, `CI_GATEWAY_CONTROL_TOKEN`, and `CI_OPENAI_API_KEY`, with `ONLY_CHANNEL_ID` set to that channel.
+4. Exports `DRIVER_DISCORD_BOT_TOKEN`, `VERIFY_*` from the `CI_*` variables, and `VERIFY_VOICE_LOCK_REF=refs/ci/voice-lock`.
+5. Waits for the image build and prints its log. The dev server builds the same Dockerfile and context during `launch`, so it finds every layer cached. A failed prebuild doesn't fail the job, because `launch` builds the image anyway and reports the real error.
+6. Runs `launch`, then `smoke`, then `stop` and `channel close`, which always run.
+7. Uploads `.verify/runs/` as the `discord-e2e` artifact.
 
 `H smoke` is the fixed gate list. It runs `doctor` first, then these lanes one after another:
 

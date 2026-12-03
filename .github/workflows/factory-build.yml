@@ -81,6 +81,11 @@ jobs:
           echo "start=$start" >> "$GITHUB_OUTPUT"
           echo "rebase=$rebase" >> "$GITHUB_OUTPUT"
 
+      - name: Start building the radio image
+        run: |
+          nohup sh -c 'docker build --load -t radio-prebuild --platform linux/amd64 --provenance=false -f voice/Dockerfile voice; echo $? > "$RUNNER_TEMP/radio-prebuild.status"' \
+            > "$RUNNER_TEMP/radio-prebuild.log" 2>&1 < /dev/null &
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
@@ -109,6 +114,14 @@ jobs:
 
       - uses: ./.github/factory/setup
         id: setup
+
+      - name: Wait for the radio image
+        continue-on-error: true
+        run: |
+          status="$RUNNER_TEMP/radio-prebuild.status"
+          for _ in $(seq 300); do [ -s "$status" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/radio-prebuild.log"
+          exit "$(cat "$status" 2>/dev/null || echo 1)"
 
       - uses: anthropics/claude-code-action@v1
         id: claude
