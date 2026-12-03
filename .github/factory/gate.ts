@@ -362,3 +362,131 @@ export function riskStatus(result: unknown): StatusWrite {
   if (!wellFormed) return { state: 'error', description: "The risk assessment didn't finish" };
   return { state: riskStates[level], description: clip(`${level}: ${summary}`) };
 }
+
+export const LOG_TITLE = 'Gate shadow log';
+const FOLLOWUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type Call = 'merge' | 'hold' | 'wait' | 'none';
+export type Followup = { kind: 'revert' | 'mention'; ref: string; title: string; url: string };
+export type LogEntry = {
+  pr: number;
+  issue: number | null;
+  title: string;
+  head: string;
+  gate: { call: Call; description: string };
+  outcome: 'merged' | 'closed';
+  closed_at: string;
+  subjects: string[];
+  followups: Followup[] | null;
+};
+export type Activity = {
+  commits: { sha: string; message: string; html_url: string }[];
+  items: {
+    number: number;
+    title: string;
+    body: string | null;
+    created_at: string;
+    html_url: string;
+    pull_request?: unknown;
+  }[];
+};
+
+const calls = {
+  success: 'merge',
+  failure: 'hold',
+  pending: 'wait',
+  error: 'none',
+  none: 'none',
+} satisfies Record<Status['state'], Call>;
+
+export function logEntry(closed: {
+  facts: Facts;
+  gate: Status;
+  merged: boolean;
+  closedAt: string;
+  title: string;
+  subjects: string[];
+}): LogEntry {
+  const { facts, gate, merged } = closed;
+  return {
+    pr: facts.pr,
+    issue: facts.issue?.number ?? null,
+    title: closed.title,
+    head: facts.sha,
+    gate: { call: calls[gate.state], description: gate.description },
+    outcome: merged ? 'merged' : 'closed',
+    closed_at: closed.closedAt,
+    subjects: closed.subjects,
+    followups: merged ? null : [],
+  };
+}
+
+export function followupWindow(closedAt: string) {
+  const since = Date.parse(closedAt);
+  return { since, until: since + FOLLOWUP_WINDOW_MS };
+}
+
+export function followupsDue(entry: LogEntry, now: Date): boolean {
+  return (
+    entry.outcome === 'merged' &&
+    entry.followups === null &&
+    now.getTime() >= followupWindow(entry.closed_at).until
+  );
+}
+
+export function followupsFor(entry: LogEntry, { commits, items }: Activity): Followup[] {
+  const { since, until } = followupWindow(entry.closed_at);
+  const reverts = commits.flatMap(({ sha, message, html_url }): Followup[] => {
+    const subject = message.split('\n')[0] ?? '';
+    const isRevert =
+      /revert/i.test(subject) &&
+      !entry.subjects.includes(subject) &&
+      entry.subjects.some((reverted) => subject.includes(reverted));
+    return isRevert
+      ? [{ kind: 'revert', ref: sha.slice(0, 7), title: subject, url: html_url }]
+      : [];
+  });
+  const mention = new RegExp(`(#|/pull/)${entry.pr}(?!\\d)`);
+  const mentions = items.flatMap(({ number, title, body, created_at, html_url }): Followup[] => {
+    const created = Date.parse(created_at);
+    const isMention =
+      number !== entry.pr &&
+      created >= since &&
+      created <= until &&
+      mention.test(`${title}\n${body ?? ''}`);
+    return isMention ? [{ kind: 'mention', ref: `#${number}`, title, url: html_url }] : [];
+  });
+  return [...reverts, ...mentions];
+}
+
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+export function logEntryFrom(body: string): LogEntry | null {
+  const value = parseJson(body);
+  if (typeof value !== 'object' || value === null) return null;
+  const { pr, outcome, closed_at, subjects, followups } = value as Record<string, unknown>;
+  const isEntry =
+    typeof pr === 'number' &&
+    (outcome === 'merged' || outcome === 'closed') &&
+    typeof closed_at === 'string' &&
+    Array.isArray(subjects) &&
+    (followups === null || Array.isArray(followups));
+  return isEntry ? (value as LogEntry) : null;
+}
+
+export function logIssueIn(
+  issues: { number: number; title: string; user: { login: string }; pull_request?: unknown }[],
+  owner: string,
+): number | null {
+  const issue = issues.find(
+    ({ title, user, pull_request }) =>
+      title === LOG_TITLE && user.login === owner && pull_request === undefined,
+  );
+  return issue?.number ?? null;
+}
