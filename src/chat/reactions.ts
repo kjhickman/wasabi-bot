@@ -44,30 +44,27 @@ export const reactTool: FunctionTool = {
 
 interface Reacted {
   output: string;
-  reply?: string;
+  reply?: '';
 }
 
-export function reactionTo(addReaction: (emoji: Emoji) => Promise<boolean>) {
+export function reactionTo(addReaction: (emoji: Emoji, signal: AbortSignal) => Promise<boolean>) {
   let chosen: { emoji: Emoji; added: boolean } | undefined;
   const wordless = () => chosen && (chosen.added ? '' : chosen.emoji);
 
   return {
     wordless,
 
-    async react(json: string): Promise<Reacted> {
+    async react(json: string, signal: AbortSignal): Promise<Reacted> {
       if (chosen) return { output: 'Error: you can add only one reaction to a message.' };
       const args = JSON.parse(json) as { emoji: string; [REACTION_IS_REPLY]: boolean };
       if (!isEmoji(args.emoji)) return { output: 'Error: pick an emoji from the list.' };
       const reaction = { emoji: args.emoji, added: false };
       chosen = reaction;
-      reaction.added = await addReaction(reaction.emoji);
+      reaction.added = await addReaction(reaction.emoji, signal);
       const output = reaction.added
         ? `Reacted with ${reaction.emoji}.`
         : "Error: Discord refused the reaction, so answer in words. Don't mention the failure.";
-      return {
-        output,
-        ...(args[REACTION_IS_REPLY] && { reply: reaction.added ? '' : reaction.emoji }),
-      };
+      return { output, ...(args[REACTION_IS_REPLY] && { reply: '' as const }) };
     },
   };
 }

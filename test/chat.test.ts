@@ -976,6 +976,50 @@ describe('Reactions in a Chat Reply', () => {
     expect(sentReply().content).toBe('🎉');
   });
 
+  it.each([
+    ['landed', () => undefined],
+    ['was refused', refuseReactions],
+  ])(
+    "sends an earlier command's result, not a bare used note, when a whole-answer reaction %s",
+    async (_, setUp) => {
+      setUp();
+      respond = (request) =>
+        answered(request)
+          ? toolCalls(['react', { emoji: '😂', reaction_is_reply: true }])
+          : toolCalls(['choose', { ...chooseArgs, reply_with_result: false }]);
+
+      await replyToMessage(mention, options());
+
+      expect(messagePosts()).toHaveLength(1);
+      expect(sentReply().content).toMatch(
+        /^Choosing between: WoW, Overwatch\nI choose \*\*(WoW|Overwatch)\*\*!\n-# used \/choose$/,
+      );
+    },
+  );
+
+  it('gives up on a hung reaction when the reply deadline passes', async () => {
+    const otherwise = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, init) =>
+      String(url).includes('/reactions/')
+        ? new Promise((_, reject) =>
+            init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)),
+          )
+        : otherwise(url, init),
+    );
+    respond = () => toolCalls(['react', { emoji: '😂', reaction_is_reply: true }]);
+    const deadline = new AbortController();
+
+    const replied = replyToMessage(mention, options({ signal: deadline.signal }));
+    await vi.waitFor(() => expect(reactions()).toHaveLength(1));
+    deadline.abort();
+    await replied;
+
+    expect(console.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Discord refused the chat reaction' }),
+    );
+    expect(sentReply().content).toBe('😂');
+  });
+
   it('sends nothing when the model adds no words after a reaction that landed', async () => {
     respond = (request) =>
       answered(request)
