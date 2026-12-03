@@ -46,7 +46,7 @@ jobs:
         if: env.MODE == 'build'
         env:
           GH_TOKEN: ${{ steps.start-token.outputs.token }}
-        run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready --add-label factory:working
+        run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready,factory:blocked,factory:needs-human --add-label factory:working
 
       - uses: actions/checkout@v7
         with:
@@ -190,7 +190,7 @@ jobs:
               fi
               field pr_body > "$RUNNER_TEMP/pr-body.md"
               printf '\n\nBuilt by the factory in %s\n' "$RUN_URL" >> "$RUNNER_TEMP/pr-body.md"
-              pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+              pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // empty')
               if [ -n "$pr" ]; then
                 gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --title "$(field pr_title)" --body-file "$RUNNER_TEMP/pr-body.md"
               else
