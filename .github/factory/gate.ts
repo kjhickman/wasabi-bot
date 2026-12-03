@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+
 export const FACTORY_BOT = 'wasabi-factory[bot]';
 export const SIZE_LIMITS = { lines: 400, files: 15 } as const;
 export const HELD_PATHS = [
@@ -488,4 +491,256 @@ export function logIssueIn(
       title === LOG_TITLE && user.login === owner && pull_request === undefined,
   );
   return issue?.number ?? null;
+}
+
+type Ctx = {
+  repo: string;
+  owner: string;
+  publish: boolean;
+  runUrl: string | null;
+  bot: string;
+  now: Date;
+};
+type RawComment = { id: number; user: { login: string }; body: string };
+type RawCommit = { sha: string; html_url: string; commit: { message: string } };
+type RawItem = Activity['items'][number] & { user: { login: string } };
+
+function gh(args: string[], what: string): string {
+  try {
+    return execFileSync('gh', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 256 * 1024 * 1024,
+    });
+  } catch (error) {
+    const stderr = String((error as { stderr?: unknown }).stderr ?? '').trim();
+    throw new Error(`gh couldn't ${what}${stderr ? `:\n${stderr}` : '.'}`);
+  }
+}
+
+function read<T>(path: string): T {
+  return JSON.parse(gh(['api', path], `read ${path}`)) as T;
+}
+
+function readPages<T>(path: string): T[] {
+  return JSON.parse(gh(['api', '--paginate', '--slurp', path], `read ${path}`)) as T[];
+}
+
+function shellQuote(arg: string) {
+  return /^[\w@%+=:,./[\]-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
+}
+
+function write(ctx: Ctx, method: 'POST' | 'PATCH', path: string, fields: Record<string, string>) {
+  const args = [
+    'api',
+    '--method',
+    method,
+    path,
+    ...Object.entries(fields).flatMap(([key, value]) => ['-f', `${key}=${value}`]),
+  ];
+  if (ctx.publish) gh([...args, '--silent'], `${method} ${path}`);
+  else console.log(`Would run: gh ${args.map(shellQuote).join(' ')}`);
+}
+
+function postStatus(ctx: Ctx, sha: string, context: string, status: StatusWrite) {
+  write(ctx, 'POST', `repos/${ctx.repo}/statuses/${sha}`, {
+    state: status.state,
+    context,
+    description: status.description,
+    ...(ctx.runUrl ? { target_url: ctx.runUrl } : {}),
+  });
+}
+
+function upsertComment(
+  ctx: Ctx,
+  issue: number,
+  existing: { id: number; body: string } | undefined,
+  body: string,
+) {
+  if (!existing) {
+    write(ctx, 'POST', `repos/${ctx.repo}/issues/${issue}/comments`, { body });
+  } else if (existing.body === body) {
+    console.log(`Comment ${existing.id} is already up to date.`);
+  } else {
+    write(ctx, 'PATCH', `repos/${ctx.repo}/issues/comments/${existing.id}`, { body });
+  }
+}
+
+function botComments(ctx: Ctx, issue: number) {
+  return readPages<RawComment[]>(`repos/${ctx.repo}/issues/${issue}/comments?per_page=100`)
+    .flat()
+    .filter(({ user }) => user.login === ctx.bot);
+}
+
+function readPull(ctx: Ctx, pr: number): Raw {
+  const repo = `repos/${ctx.repo}`;
+  const pull = read<RawPull>(`${repo}/pulls/${pr}`);
+  const issue = issueNumberOf(pull.head.ref);
+  const { sha } = pull.head;
+  return {
+    pull,
+    files: readPages<RawFile[]>(`${repo}/pulls/${pr}/files?per_page=100`).flat(),
+    issue: issue === null ? null : read<RawIssue>(`${repo}/issues/${issue}`),
+    checkRuns: readPages<{ check_runs: RawCheckRun[] }>(
+      `${repo}/commits/${sha}/check-runs?per_page=100`,
+    ).flatMap((page) => page.check_runs),
+    statuses: readPages<RawStatus[]>(`${repo}/commits/${sha}/statuses?per_page=100`).flat(),
+  };
+}
+
+function setOutputs(outputs: Record<string, string>) {
+  const file = process.env['GITHUB_OUTPUT'];
+  if (!file) return;
+  appendFileSync(
+    file,
+    Object.entries(outputs)
+      .map(([key, value]) => `${key}=${value}\n`)
+      .join(''),
+  );
+}
+
+function evaluate(ctx: Ctx, pr: number) {
+  const facts = factsFrom(readPull(ctx, pr), ctx.now);
+  const decision = decide(facts);
+  console.log(gateReport(decision, facts));
+  setOutputs({
+    verdict: decision.verdict,
+    needs_risk: String(decision.needsRisk),
+    sha: facts.sha,
+  });
+  if (!facts.open) {
+    console.log(`PR #${pr} is closed, so the Gate publishes nothing.`);
+    return;
+  }
+  postStatus(ctx, facts.sha, 'factory/gate', gateStatus(decision));
+  const sticky = botComments(ctx, pr).find(({ body }) => body.startsWith(GATE_MARKER));
+  upsertComment(ctx, pr, sticky, gateComment(decision, facts, ctx.runUrl));
+  if (decision.needsRisk) {
+    postStatus(ctx, facts.sha, 'factory/risk', {
+      state: 'pending',
+      description: 'Assessing the blast radius',
+    });
+  }
+}
+
+function recordRisk(ctx: Ctx, sha: string) {
+  const status = riskStatus(parseJson(process.env['RISK_RESULT'] ?? ''));
+  console.log(`factory/risk on ${sha.slice(0, 7)}: ${status.state}, ${status.description}`);
+  postStatus(ctx, sha, 'factory/risk', status);
+}
+
+function findLogIssue(ctx: Ctx): number {
+  const issues = readPages<RawItem[]>(
+    `repos/${ctx.repo}/issues?state=open&creator=${ctx.owner}&per_page=100`,
+  ).flat();
+  const issue = logIssueIn(issues, ctx.owner);
+  if (issue === null) {
+    throw new Error(
+      `There's no open issue titled "${LOG_TITLE}" opened by ${ctx.owner}. Open and pin one, then run this again.`,
+    );
+  }
+  return issue;
+}
+
+function logComments(ctx: Ctx, issue: number) {
+  return botComments(ctx, issue).flatMap(({ id, body }) => {
+    const entry = logEntryFrom(body);
+    return entry ? [{ id, body, entry }] : [];
+  });
+}
+
+function log(ctx: Ctx, pr: number) {
+  const raw = readPull(ctx, pr);
+  const { pull } = raw;
+  if (pull.state === 'open' || pull.closed_at === null) {
+    console.log(`PR #${pr} is still open, so there's nothing to log.`);
+    return;
+  }
+  const logIssue = findLogIssue(ctx);
+  const subjects = readPages<RawCommit[]>(`repos/${ctx.repo}/pulls/${pr}/commits?per_page=100`)
+    .flat()
+    .map(({ commit }) => commit.message.split('\n')[0] ?? '');
+  const entry = logEntry({
+    facts: factsFrom(raw, ctx.now),
+    gate: statusFrom(raw.statuses, 'factory/gate', ctx.now),
+    merged: pull.merged,
+    closedAt: pull.closed_at,
+    title: pull.title,
+    subjects,
+  });
+  const body = JSON.stringify(entry);
+  console.log(body);
+  const existing = logComments(ctx, logIssue).find((comment) => comment.entry.pr === pr);
+  upsertComment(ctx, logIssue, existing, body);
+}
+
+function followups(ctx: Ctx) {
+  const logIssue = findLogIssue(ctx);
+  const due = logComments(ctx, logIssue).filter(({ entry }) => followupsDue(entry, ctx.now));
+  if (due.length === 0) console.log('No merged PR is due for its follow-up check.');
+  for (const comment of due) {
+    const { entry } = comment;
+    const window = followupWindow(entry.closed_at);
+    const since = new Date(window.since).toISOString();
+    const until = new Date(window.until).toISOString();
+    const commits = readPages<RawCommit[]>(
+      `repos/${ctx.repo}/commits?sha=main&since=${since}&until=${until}&per_page=100`,
+    )
+      .flat()
+      .map(({ sha, html_url, commit }) => ({ sha, html_url, message: commit.message }));
+    const items = readPages<RawItem[]>(
+      `repos/${ctx.repo}/issues?state=all&since=${since}&per_page=100`,
+    ).flat();
+    const found = followupsFor(entry, { commits, items });
+    console.log(`PR #${entry.pr}: ${found.length} follow-up(s) within a week`);
+    upsertComment(ctx, logIssue, comment, JSON.stringify({ ...entry, followups: found }));
+  }
+}
+
+const usage =
+  'Usage: node .github/factory/gate.ts evaluate <pr> | record-risk <sha> | log <pr> | followups [--publish]';
+
+function prNumber(arg: string | undefined) {
+  if (!arg || !/^\d+$/.test(arg)) throw new Error(usage);
+  return Number(arg);
+}
+
+function commitSha(arg: string | undefined) {
+  if (!arg || !/^[0-9a-f]{40}$/.test(arg)) throw new Error(usage);
+  return arg;
+}
+
+const commands = new Map<string, (ctx: Ctx, args: string[]) => void>([
+  ['evaluate', (ctx, [pr]) => evaluate(ctx, prNumber(pr))],
+  ['record-risk', (ctx, [sha]) => recordRisk(ctx, commitSha(sha))],
+  ['log', (ctx, [pr]) => log(ctx, prNumber(pr))],
+  ['followups', (ctx) => followups(ctx)],
+]);
+
+function main([name = '', ...rest]: string[]) {
+  const command = commands.get(name);
+  if (!command) throw new Error(usage);
+  const repo = process.env['GITHUB_REPOSITORY'] ?? '';
+  const [, owner] = /^([^/]+)\/[^/]+$/.exec(repo) ?? [];
+  if (!owner) throw new Error('Set GITHUB_REPOSITORY to owner/name.');
+  command(
+    {
+      repo,
+      owner,
+      publish: rest.includes('--publish'),
+      runUrl: process.env['RUN_URL'] || null,
+      bot: process.env['GATE_BOT'] || 'github-actions[bot]',
+      now: new Date(),
+    },
+    rest.filter((arg) => arg !== '--publish'),
+  );
+}
+
+if (import.meta.main) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }
