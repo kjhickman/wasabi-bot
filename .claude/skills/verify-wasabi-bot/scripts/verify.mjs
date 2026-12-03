@@ -1,5 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
@@ -9,6 +10,15 @@ const CURRENT = join(VERIFY_DIR, 'current.json');
 const DEFAULT_PORT = 5199;
 const DISCORD = 'https://discord.com/api/v10';
 const DISCORD_EPOCH_MS = 1_420_070_400_000n;
+const STALE_CHANNEL_MS = 6 * 60 * 60_000;
+const VOICE_LOCK_STALE_MS = 20 * 60_000;
+const VOICE_LOCK_WAIT_MS = 15 * 60_000;
+const LOCK_AUTHOR = {
+  GIT_AUTHOR_NAME: 'verify-wasabi-bot',
+  GIT_AUTHOR_EMAIL: 'verify-wasabi-bot@localhost',
+  GIT_COMMITTER_NAME: 'verify-wasabi-bot',
+  GIT_COMMITTER_EMAIL: 'verify-wasabi-bot@localhost',
+};
 const EXPECTED_COMMANDS = [
   'Mock',
   'caption',
@@ -44,9 +54,14 @@ function usage() {
   smoke                       run the CI journey list (doctor, chat, a chat tool, radio) and write smoke.json
   traces --label L --since S  save spans and logs captured by the dev server since a mark
   stop                        take the driver out of voice, stop the Gateway, kill the dev server, stop its containers
+  channel open --name N       create (or reuse) text channel N in VERIFY_CATEGORY_ID and print its id;
+                              also deletes channels there older than 6h
+  channel close --name N      delete text channel N from VERIFY_CATEGORY_ID
 
 Config: .dev.vars (Wasabi's bot) and .env.verify (DRIVER_DISCORD_BOT_TOKEN, VERIFY_GUILD_ID,
-VERIFY_CHANNEL_ID, VERIFY_VOICE_CHANNEL_ID). Environment variables override .env.verify.
+VERIFY_CHANNEL_ID, VERIFY_VOICE_CHANNEL_ID, VERIFY_CATEGORY_ID, VERIFY_VOICE_LOCK_REF).
+Environment variables override .env.verify. With VERIFY_VOICE_LOCK_REF set, listen takes that
+git ref on origin as a lock until unlisten, so runs sharing a voice channel take turns.
 
 Evidence lives in .verify/runs/<run-id>/ and survives stop.`);
 }
@@ -237,6 +252,120 @@ async function testPlace(flags = {}) {
   };
 }
 
+async function channel(positional, flags) {
+  const action = positional[1];
+  const name = String(flags.name ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-');
+  if (!['open', 'close'].includes(action) || !name)
+    throw new Error('channel needs open or close, and --name.');
+  const guildId = config('VERIFY_GUILD_ID');
+  const categoryId = flags.category ?? config('VERIFY_CATEGORY_ID');
+  if (!guildId || !categoryId)
+    throw new Error('channel needs VERIFY_GUILD_ID and VERIFY_CATEGORY_ID (or --category).');
+  const token = driverToken();
+  const listed = await discord(`/guilds/${guildId}/channels`, {}, token);
+  if (!listed.ok) throw new Error(`Listing channels: HTTP ${listed.status}`);
+  const inCategory = listed.body.filter(
+    (candidate) => candidate.type === 0 && candidate.parent_id === categoryId,
+  );
+  const existing = inCategory.find((candidate) => candidate.name === name);
+  const remove = async (target, why) => {
+    const deleted = await discord(`/channels/${target.id}`, { method: 'DELETE' }, token);
+    if (!deleted.ok) throw new Error(`Deleting #${target.name}: HTTP ${deleted.status}`);
+    console.error(`Deleted #${target.name} (${target.id}): ${why}`);
+  };
+  if (action === 'close') {
+    if (existing) await remove(existing, 'closed');
+    else console.error(`#${name} is already gone.`);
+    return;
+  }
+  for (const stale of inCategory) {
+    if (stale !== existing && Date.now() - snowflakeMs(stale.id) > STALE_CHANNEL_MS)
+      await remove(stale, 'older than 6h, left by a run that never closed it');
+  }
+  let opened = existing;
+  if (!opened) {
+    const created = await discord(
+      `/guilds/${guildId}/channels`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, type: 0, parent_id: categoryId }),
+      },
+      token,
+    );
+    if (!created.ok)
+      throw new Error(`Creating #${name}: HTTP ${created.status} ${JSON.stringify(created.body)}`);
+    opened = created.body;
+  }
+  console.error(`#${opened.name} is open in guild ${guildId}.`);
+  console.log(opened.id);
+}
+
+function git(gitArgs, input) {
+  return execFileSync('git', gitArgs, {
+    cwd: REPO,
+    encoding: 'utf8',
+    input,
+    env: { ...process.env, ...LOCK_AUTHOR },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function pushed(refspecs) {
+  try {
+    git(['push', '-q', 'origin', ...refspecs]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function voiceLockHolder(ref) {
+  const line = git(['ls-remote', 'origin', ref]);
+  if (!line) return null;
+  const sha = line.split(/\s/)[0];
+  git(['fetch', '-q', 'origin', ref]);
+  const [takenAt, holder] = git(['log', '-1', '--format=%ct%n%s', sha]).split('\n');
+  return { sha, takenAt: Number(takenAt) * 1_000, holder };
+}
+
+async function takeVoiceLock(holder) {
+  const ref = config('VERIFY_VOICE_LOCK_REF');
+  if (!ref) return undefined;
+  const tree = git(['mktree'], '');
+  const deadline = Date.now() + VOICE_LOCK_WAIT_MS;
+  for (;;) {
+    const commit = git(['commit-tree', tree, '-m', holder]);
+    if (pushed([`${commit}:${ref}`])) return { ref, commit };
+    const held = voiceLockHolder(ref);
+    if (!held) throw new Error(`Could not push the voice lock ${ref} to origin.`);
+    const heldFor = Date.now() - held.takenAt;
+    if (
+      heldFor > VOICE_LOCK_STALE_MS &&
+      pushed([`--force-with-lease=${ref}:${held.sha}`, `${commit}:${ref}`])
+    ) {
+      console.log(
+        `Took over the voice lock from ${held.holder}, abandoned ${Math.round(heldFor / 60_000)} min ago.`,
+      );
+      return { ref, commit };
+    }
+    if (Date.now() > deadline)
+      throw new Error(`The voice lock ${ref} is still held by ${held.holder}.`);
+    console.log(
+      `Waiting for the voice lock, held by ${held.holder} for ${Math.round(heldFor / 1_000)}s.`,
+    );
+    await sleep(10_000);
+  }
+}
+
+function releaseVoiceLock(lock) {
+  if (!lock) return;
+  if (!pushed([`--force-with-lease=${lock.ref}:${lock.commit}`, `:${lock.ref}`]))
+    console.log(`The voice lock ${lock.ref} was already released or taken over.`);
+}
+
 async function launch(flags) {
   const port = Number(flags.port ?? DEFAULT_PORT);
   secrets();
@@ -351,6 +480,13 @@ async function doctor() {
   }
   check('registered commands match the code', JSON.stringify(names) === expected, names.join(','));
   const place = me.ok ? await testPlace() : {};
+  const onlyChannelId = secrets().ONLY_CHANNEL_ID;
+  if (onlyChannelId)
+    check(
+      "Wasabi answers in the test channel (.dev.vars' ONLY_CHANNEL_ID)",
+      onlyChannelId === place.channelId,
+      `ONLY_CHANNEL_ID ${onlyChannelId}, test channel ${place.channelId}`,
+    );
 
   const driver = await discord('/users/@me', {}, driverToken()).catch(() => ({ ok: false }));
   check(
@@ -526,6 +662,9 @@ async function listen(flags) {
   if (!channelId)
     throw new Error('No voice channel: set VERIFY_VOICE_CHANNEL_ID or pass --channel.');
   const driver = (await discord('/users/@me', {}, driverToken())).body;
+  const voiceLock = await takeVoiceLock(
+    `${process.env.GITHUB_RUN_ID ? `run ${process.env.GITHUB_RUN_ID}` : hostname()} ${instance.runId}`,
+  );
   const out = openSync(join(runDir(instance), 'listener.log'), 'a');
   const child = spawn(
     process.execPath,
@@ -533,12 +672,12 @@ async function listen(flags) {
     { cwd: REPO, detached: true, stdio: ['ignore', out, out] },
   );
   child.unref();
-  remember({ ...instance, listenerPid: child.pid, driverId: driver.id });
+  remember({ ...instance, listenerPid: child.pid, driverId: driver.id, voiceLock });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     await sleep(1_000);
     if (!pidAlive(child.pid))
-      throw new Error('The driver left. Read listener.log in the run folder.');
+      throw new Error('The driver left. Read listener.log in the run folder, then unlisten.');
     if ((await voiceStateOf(place.guildId, driver.id)) === channelId) {
       const path = save(instance, flags.label ?? 'listener', `listen-${Date.now()}.json`, {
         at: now(),
@@ -567,7 +706,8 @@ async function unlisten(flags) {
   }
   if (instance.listenerPid && pidAlive(instance.listenerPid))
     process.kill(instance.listenerPid, 'SIGKILL');
-  remember({ ...instance, listenerPid: undefined });
+  releaseVoiceLock(instance.voiceLock);
+  remember({ ...instance, listenerPid: undefined, voiceLock: undefined });
   const path = save(instance, flags.label ?? 'listener', `unlisten-${Date.now()}.json`, {
     at: now(),
     driverStillIn: channelId,
@@ -813,7 +953,7 @@ async function smoke() {
 async function stop() {
   const instance = current();
   const report = { at: now() };
-  if (instance.listenerPid && pidAlive(instance.listenerPid)) {
+  if ((instance.listenerPid && pidAlive(instance.listenerPid)) || instance.voiceLock) {
     await unlisten({ label: 'listener' }).catch((error) => {
       report.unlistenError = error.message;
     });
@@ -861,6 +1001,7 @@ const commands = {
   },
   smoke: () => smoke(),
   stop: () => stop(),
+  channel: () => channel(positional, flags),
 };
 const command = commands[positional[0]];
 if (!command) {

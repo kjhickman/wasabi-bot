@@ -53,7 +53,7 @@ export function createEvents({
           applyVoiceEvent(packet, { sql, botId: bot.id, radio: env.RADIO }),
         ),
       ];
-      if (asksBot(packet, bot)) {
+      if (asksBot(packet, bot) && inAnsweredChannel(packet, env.ONLY_CHANNEL_ID)) {
         pending.push(
           logIfFails('Answering an event failed', packet, () => redispatch(packet, bot)),
         );
@@ -87,6 +87,15 @@ function asksBot(packet: GatewayDispatchPayload, bot: APIUser): packet is AsksBo
     packet.t === GatewayDispatchEvents.InteractionCreate ||
     (packet.t === GatewayDispatchEvents.MessageCreate && addressesBot(packet.d, bot))
   );
+}
+
+function inAnsweredChannel(packet: AsksBotEvent, onlyChannelId: string | undefined) {
+  if (!onlyChannelId) return true;
+  const channelId =
+    packet.t === GatewayDispatchEvents.InteractionCreate
+      ? packet.d.channel?.id
+      : packet.d.channel_id;
+  return channelId === onlyChannelId;
 }
 
 async function logIfFails(

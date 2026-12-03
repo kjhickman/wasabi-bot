@@ -6,7 +6,10 @@ import { sqlStorage } from './sql.ts';
 
 const NOW = Date.UTC(2026, 11, 1, 12);
 
-export function inProcessEvents({ sql = sqlStorage() } = {}) {
+export function inProcessEvents({
+  sql = sqlStorage(),
+  onlyChannelId,
+}: { sql?: SqlStorage; onlyChannelId?: string } = {}) {
   const openai = fakeOpenAI();
   const radio = {
     play: vi.fn(async () => undefined),
@@ -17,6 +20,7 @@ export function inProcessEvents({ sql = sqlStorage() } = {}) {
   const env = {
     DISCORD_BOT_TOKEN: 'bot-token',
     RADIO: { getByName: () => radio },
+    ONLY_CHANNEL_ID: onlyChannelId,
   } as unknown as Env;
   const events: Events = createEvents({
     sql,
