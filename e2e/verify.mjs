@@ -35,7 +35,7 @@ function usage() {
         [--expect TEXT]       fail unless Wasabi's reply contains TEXT
         [--silent]            post TEXT without the mention and pass only if Wasabi stays silent (20s)
         [--reaction]          also wait for Wasabi's emoji reaction on the message; with --count 0,
-                              pass only if the reaction was Wasabi's whole answer, with no reply
+                              wait for its chat span to end and pass only if it sent no reply
   listen [--label L]          put the driver bot in the test voice channel and keep it there
   unlisten [--label L]        take the driver bot out of voice
   mark                        print a Discord snowflake for "now"; pass it to await or traces --since
@@ -650,13 +650,21 @@ async function drive(positional, flags) {
     return { messages, replies, reactions };
   };
   const awaitsReaction = flags.reaction === true;
+  const awaitsChatEnd = awaitsReaction && count === 0;
 
   const deadline = Date.now() + timeoutMs;
   let read = { messages: [], replies: [], reactions: [] };
+  let chatEnded = false;
   while (Date.now() < deadline) {
     await sleep(2_000);
     read = await readReplies();
-    if (read.replies.length >= count && (!awaitsReaction || read.reactions.length)) break;
+    if (read.replies.length < count || (awaitsReaction && !read.reactions.length)) continue;
+    if (!awaitsChatEnd) break;
+    chatEnded = await chatSpanEnded(instance, since, sent.id);
+    if (chatEnded) {
+      read = await readReplies();
+      break;
+    }
   }
   await saveTraces(instance, flags.label, since);
   if (awaitsReaction) read = await readReplies();
@@ -672,6 +680,11 @@ async function drive(positional, flags) {
   if (awaitsReaction) {
     if (!reactions.length) throw new Error(`Wasabi did not react to ${sent.id}.`);
     console.log(`Wasabi reacted to ${sent.id} with ${reactions.join(' ')}.`);
+    if (awaitsChatEnd && !chatEnded) {
+      throw new Error(
+        `Wasabi's chat span for ${sent.id} did not end within ${timeoutMs / 1_000}s, so a reply may still come.`,
+      );
+    }
     if (count === 0 && replies.length) {
       throw new Error(`Wasabi replied to ${sent.id} although its reaction was the whole answer.`);
     }
@@ -874,6 +887,13 @@ function holdVoice(flags) {
     socket.send(voiceUpdate(null));
     setTimeout(() => process.exit(0), 1_000);
   });
+}
+
+async function chatSpanEnded(instance, since, messageId) {
+  const spans = await explorer(instance.port, '/local/observability/query', {
+    sql: `SELECT json(attributes) FROM spans WHERE start_ms >= ${snowflakeMs(since)} AND name = 'chat'`,
+  });
+  return spans.rows.some(([attributes]) => JSON.parse(attributes).messageId === messageId);
 }
 
 async function saveTraces(instance, label, since, waitForAnswer = true) {
