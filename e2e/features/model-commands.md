@@ -24,9 +24,9 @@ Preconditions:
 - Note the starting count: `H sql --label usage-before "SELECT kind, count(*) FROM usage GROUP BY kind"`.
 
 - **Conch.** Run `H drive --label chat-tool-conch "ask the magic conch: is water wet?"`. The reply starts with `> is water wet?`, its next line is the answer, and it ends with `-# used /conch`. Spans show `openai.decision` and `/conch outcome=ok` with `use: covered`.
-- **Caption.** Run `H drive --label chat-tool-caption --file .claude/skills/verify-wasabi-bot/fixtures/green-circle.png "caption this image"`. The driver's transcript line shows `[files: green-circle.png image/png]`. Wasabi's reply is a one-line caption and `-# used /caption`.
+- **Caption.** Run `H drive --label chat-tool-caption --file e2e/fixtures/green-circle.png "caption this image"`. The driver's transcript line shows `[files: green-circle.png image/png]`. Wasabi's reply is a one-line caption and `-# used /caption`.
 - **Imagine.** Run `H drive --label chat-tool-imagine --timeout 240 "use imagine to draw a wasabi root wearing sunglasses"`. Wasabi's reply shows `[files: … image/…]` and `-# used /imagine`.
-- **Edit.** Run `H drive --label chat-tool-edit --timeout 240 --file .claude/skills/verify-wasabi-bot/fixtures/green-circle.png "use edit to make this image blue"`. Wasabi's reply shows an image file and `-# used /edit`.
+- **Edit.** Run `H drive --label chat-tool-edit --timeout 240 --file e2e/fixtures/green-circle.png "use edit to make this image blue"`. Wasabi's reply shows an image file and `-# used /edit`.
 - **Usage counted.** Run `H sql --label usage-after "SELECT kind, count(*) FROM usage GROUP BY kind"`. `text` rose by exactly the number of chat replies, and `image` did not rise, because tools are covered by the chat Use.
 
 ## Gotchas

@@ -222,7 +222,8 @@ describe('decide', () => {
     '.github/factory/gate.ts',
     '.claude/skills/verify-wasabi-bot/SKILL.md',
     '.claude/skills/verify-wasabi-bot/.env',
-    '.claude/skills/verify-wasabi-bot/scripts/verify.mjs',
+    '.claude/skills/verify-wasabi-bot/features/quick-commands.md',
+    'e2e/verify.mjs',
     '.claude/settings.json',
     'wrangler.jsonc',
     'package.json',
@@ -256,7 +257,8 @@ describe('decide', () => {
     'docs/AGENTS.md',
     'linting/rules.ts',
     '.githubusercontent/notes.md',
-    '.claude/skills/verify-wasabi-bot/features/quick-commands.md',
+    'e2e/features/quick-commands.md',
+    'e2e/fixtures/green-circle.png',
   ])('lets %s through', (path) => {
     expect(input(decision({ files: [{ filename: path }] }), 'paths')).toEqual({
       name: 'paths',

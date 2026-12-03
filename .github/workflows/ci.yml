@@ -74,7 +74,7 @@ jobs:
       - run: npm ci
       - name: Open this run's Discord channel
         run: |
-          id=$(node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel open --name "$CHANNEL")
+          id=$(node e2e/verify.mjs channel open --name "$CHANNEL")
           echo "VERIFY_CHANNEL_ID=$id" >> "$GITHUB_ENV"
       - name: Point the bot at WasabiBot (CI) in that channel
         env:
@@ -96,14 +96,14 @@ jobs:
           cat "$RUNNER_TEMP/radio-prebuild.log"
           exit "$(cat "$status" 2>/dev/null || echo 1)"
       - name: Launch
-        run: node .claude/skills/verify-wasabi-bot/scripts/verify.mjs launch
+        run: node e2e/verify.mjs launch
       - name: Drive the bot in Discord
-        run: node .claude/skills/verify-wasabi-bot/scripts/verify.mjs smoke
+        run: node e2e/verify.mjs smoke
       - name: Stop Wasabi and close the channel
         if: always()
         run: |
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs stop || true
-          node .claude/skills/verify-wasabi-bot/scripts/verify.mjs channel close --name "$CHANNEL" || true
+          node e2e/verify.mjs stop || true
+          node e2e/verify.mjs channel close --name "$CHANNEL" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
