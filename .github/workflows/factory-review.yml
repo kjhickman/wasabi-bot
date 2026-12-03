@@ -92,7 +92,7 @@ jobs:
             --max-turns 200
             --allowedTools Bash,Read,Edit,Write,Glob,Grep,Skill,Agent,Task,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet
             --disallowedTools AskUserQuestion
-            --json-schema '{"type":"object","required":["verdict","summary","intent","findings","adversaries"],"properties":{"verdict":{"enum":["clean","changes"]},"summary":{"type":"string"},"intent":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["title","command","output","expected","adversaries"],"properties":{"title":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"command":{"type":"string"},"output":{"type":"string"},"expected":{"type":"string"},"adversaries":{"type":"array","items":{"type":"string"}}}}},"adversaries":{"type":"array","items":{"type":"object","required":["seat","model","outcome"],"properties":{"seat":{"type":"string"},"model":{"type":"string"},"outcome":{"type":"string"}}}}}}'
+            --json-schema '{"type":"object","required":["verdict","finished","summary","intent","findings","adversaries"],"properties":{"verdict":{"enum":["clean","changes"]},"finished":{"type":"boolean"},"summary":{"type":"string"},"intent":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["title","command","output","expected","adversaries"],"properties":{"title":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"command":{"type":"string"},"output":{"type":"string"},"expected":{"type":"string"},"adversaries":{"type":"array","items":{"type":"string"}}}}},"adversaries":{"type":"array","items":{"type":"object","required":["seat","model","outcome"],"properties":{"seat":{"type":"string"},"model":{"type":"string"},"outcome":{"type":"string"}}}}}}'
           prompt: |
             You are the Reviewer in wasabi-bot's software factory. Your goal: find what is provably broken in pull request #${{ env.PR }} before a maintainer reads it, so the Builder can fix it.
 
@@ -107,6 +107,7 @@ jobs:
 
             Answer only through the structured output:
             - `verdict`: `clean` when no finding survived verification, otherwise `changes`.
+            - `finished`: `true` only when every adversary reported and you verified every finding they reported. If any adversary didn't report, it's `false`: a review that didn't finish never counts as clean.
             - `intent`: interrogate's restatement of the intent.
             - `summary`: two or three sentences for the PR's author: what you checked and what you found.
             - `findings`: one per verified finding. `path` and `line` locate the cause in the PR's head, on a line the PR added or changed when there is one. `command` is the exact command, `output` the lines of its output that show the failure, `expected` what the intent requires instead, and `adversaries` the seats that found it.
@@ -169,12 +170,12 @@ jobs:
           printf '%s' "$RESULT" | jq --arg sha "$HEAD_SHA" --arg run "$RUN_URL" '
             def clip: if length > 4000 then .[:4000] + "\n…" else . end;
             def where: if .path then " (`\(.path)\(if .line then ":\(.line)" else "" end)`)" else "" end;
-            def repro: "~~~~console\n$ \(.command)\n\(.output | clip)\n~~~~\n\nExpected: \(.expected)\n\nFound by: \(.adversaries | join(", "))";
+            def repro: "~~~~console\n$ \(.command)\n\(.output | clip)\n~~~~\n\nExpected: \(.expected)\(if (.adversaries | length) > 0 then "\n\nFound by: \(.adversaries | join(", "))" else "" end)";
             {
               commit_id: $sha,
               event: "COMMENT",
               body: ([
-                "## Factory review: \(if (.findings | length) == 0 then "clean" else "\(.findings | length) finding(s)" end)",
+                "## Factory review: \(if (.findings | length) > 0 then "\(.findings | length) finding(s)" elif .finished then "clean" else "unfinished" end)",
                 "**Intent.** \(.intent)",
                 .summary,
                 (.findings | to_entries[] | "### \(.key + 1). \(.value.title)\(.value | where)\n\n<details><summary>Repro</summary>\n\n\(.value | repro)\n\n</details>"),
@@ -187,12 +188,16 @@ jobs:
             jq '.comments = []' "$RUNNER_TEMP/review.json" | gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --input - >/dev/null
           fi
           count=$(printf '%s' "$RESULT" | jq '.findings | length')
-          if [ "$count" -eq 0 ]; then
+          finished=$(printf '%s' "$RESULT" | jq '.finished == true')
+          if [ "$count" -gt 0 ]; then
+            echo "state=failure" >> "$GITHUB_OUTPUT"
+            echo "description=$count verified finding(s)" >> "$GITHUB_OUTPUT"
+          elif [ "$finished" = true ]; then
             echo "state=success" >> "$GITHUB_OUTPUT"
             echo "description=No verified findings" >> "$GITHUB_OUTPUT"
           else
-            echo "state=failure" >> "$GITHUB_OUTPUT"
-            echo "description=$count verified finding(s)" >> "$GITHUB_OUTPUT"
+            echo "state=error" >> "$GITHUB_OUTPUT"
+            echo "description=Not every adversary reported" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Record the verdict on the head
