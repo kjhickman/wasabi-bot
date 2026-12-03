@@ -9,6 +9,7 @@ export interface Env {
   DISCORD_BOT_TOKEN?: string;
   GATEWAY_CONTROL_TOKEN?: string;
   OPENAI_API_KEY?: string;
+  ONLY_CHANNEL_ID?: string;
 }
 
 export type CommandEnv = Omit<Env, 'OPENAI_API_KEY'> & {

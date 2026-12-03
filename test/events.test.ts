@@ -37,7 +37,7 @@ function playRadio(station: string) {
   );
 }
 
-function messageCreate(id: string, { mentions = [bot], dm = false } = {}) {
+function messageCreate(id: string, { mentions = [bot], dm = false, channel = '300' } = {}) {
   return {
     op: 0,
     s: 2,
@@ -45,7 +45,7 @@ function messageCreate(id: string, { mentions = [bot], dm = false } = {}) {
     d: {
       id,
       guild_id: dm ? undefined : '1',
-      channel_id: '300',
+      channel_id: channel,
       content: '<@100> hi',
       author: { id: '400', username: 'kyle' },
       mentions,
@@ -60,6 +60,20 @@ function replies() {
       ([url, init]) => String(url).endsWith('/channels/300/messages') && init?.method === 'POST',
     )
     .map(([, init]) => payloadOf(init!.body));
+}
+
+function channelsRepliedIn() {
+  return fetchMock.mock.calls
+    .filter(([, init]) => init?.method === 'POST')
+    .map(([url]) => new URL(String(url)).pathname.match(/\/channels\/(\d+)\/messages$/)?.[1])
+    .filter(Boolean);
+}
+
+function conchIn(channelId: string, question: string) {
+  return interactionCreate(
+    { type: 1, name: 'conch', options: [{ type: 3, name: 'question', value: question }] },
+    { user: { id: '400' }, channel: { id: channelId, type: 0 } },
+  );
 }
 
 function callbacks() {
@@ -162,6 +176,25 @@ describe('Gateway events', () => {
       '500',
       '501',
       undefined,
+    ]);
+  });
+
+  it('answers only in its own channel when copies of Wasabi share one bot', async () => {
+    fixture = inProcessEvents({ onlyChannelId: '300' });
+
+    for (const packet of [
+      messageCreate('500'),
+      messageCreate('501', { channel: '301' }),
+      messageCreate('502', { mentions: [], dm: true, channel: '700' }),
+      conchIn('301', 'Asked elsewhere?'),
+      conchIn('300', 'Asked here?'),
+    ]) {
+      await fixture.events.receive(packet, bot);
+    }
+
+    expect(channelsRepliedIn()).toEqual(['300']);
+    expect(callbacks()).toEqual([
+      { type: 4, data: { content: '> Asked here?\nYes', allowed_mentions: { parse: [] } } },
     ]);
   });
 
