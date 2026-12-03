@@ -22,4 +22,5 @@ export const chooseArgs = {
   option5: null,
   option6: null,
   option7: null,
+  count: null,
 };

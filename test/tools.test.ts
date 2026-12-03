@@ -211,9 +211,36 @@ describe('running tools', () => {
       JSON.stringify({ ...chooseArgs, option1: 'a'.repeat(101) }),
       'Error: option1 must be 1 to 100 characters long.',
     ],
+    [
+      'a number outside its limits, which the model provider’s strict schemas don’t enforce',
+      'choose',
+      JSON.stringify({ ...chooseArgs, count: 7 }),
+      'Error: count must be 1 to 6.',
+    ],
+    [
+      'a count with too few options to pick from',
+      'choose',
+      JSON.stringify({ ...chooseArgs, count: 3 }),
+      'Error: Give me at least 3 options to choose 3 from.',
+    ],
   ])('returns an error for %s', async (_, name, args, expected) => {
     expect(await chatTools.run(name, args, context)).toEqual({
       output: expected,
+      files: [],
+    });
+  });
+
+  it('picks several options when chat passes a count', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+
+    expect(
+      await chatTools.run(
+        'choose',
+        JSON.stringify({ ...chooseArgs, option3: 'Halo', count: 2 }),
+        context,
+      ),
+    ).toEqual({
+      output: 'Choosing 2 between: WoW, Overwatch, Halo\nI choose **WoW** and **Overwatch**!',
       files: [],
     });
   });

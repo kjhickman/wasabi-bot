@@ -6,6 +6,7 @@
 
 - `chat-tool-flip` runs `/flip` through chat: `🪙 **Heads**!` or `🪙 **Tails**!`.
 - `chat-tool-choose` runs `/choose` through chat: it lists the options and picks one.
+- `chat-tool-choose-count` runs `/choose` with a `count` through chat: `Choosing 2 between: …` and two different bold picks joined by `and`.
 - `chat-tool-roll` runs `/roll` through chat: `🎲 2d6: 3 + 5 = **8**`, or `🎲 1d20: **17**` for one die.
 - `chat-tool-roll-invalid` asks for dice out of range; the command's error says the allowed notation and limits.
 - `chat-tool-help` runs `/help` through chat: it lists every command.
@@ -25,6 +26,7 @@ Preconditions:
 
 - **Flip.** Run `H drive --label chat-tool-flip "flip a coin for me"`. The reply contains `🪙 **Heads**!` or `🪙 **Tails**!` and the line `-# used /flip`. `spans.json` has a `/flip outcome=ok` span.
 - **Choose.** Run `H drive --label chat-tool-choose "use choose to pick between tea and coffee"`. The reply contains `I choose **tea**!` or `I choose **coffee**!` and `-# used /choose`.
+- **Choose several.** Run `H drive --label chat-tool-choose-count --expect "Choosing 2 between:" "pick 2 of halo, minecraft and rocket league"`. The reply has `I choose **A** and **B**!` with two different games and `-# used /choose`.
 - **Roll.** Run `H drive --label chat-tool-roll --expect "-# used /roll" "roll 2d6 for me"`. The reply contains `🎲 2d6: A + B = **A+B**` and `spans.json` has a `/roll outcome=ok` span.
 - **Help.** Run `H drive --label chat-tool-help "run the help command"`. The reply lists the commands and `-# used /help`.
 - **Direct slash (human-only).** Run `S=$(H mark)`, then start `H await --label slash-flip --since $S --contains "🪙"` in the background. Ask the person: "In #general, run `/flip`." The transcript shows `[/flip by <user>]`, and `spans.json` has `interaction /flip outcome=ok` with a small `ageMs`.

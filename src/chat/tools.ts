@@ -190,6 +190,16 @@ async function runCommand(
           return failure(`${option.name} must be ${min} to ${max} characters long.`);
         }
       }
+      if (
+        (option.type === ApplicationCommandOptionType.Integer ||
+          option.type === ApplicationCommandOptionType.Number) &&
+        typeof value === 'number'
+      ) {
+        const { min_value: min = -Infinity, max_value: max = Infinity } = option;
+        if (value < min || value > max) {
+          return failure(`${option.name} must be ${min} to ${max}.`);
+        }
+      }
       options.push({
         name: option.name,
         type: option.type,
