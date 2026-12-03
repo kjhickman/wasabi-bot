@@ -9,7 +9,7 @@ import {
   gateStatus,
   logEntry,
   logEntryFrom,
-  logIssueIn,
+  logIssueFault,
   riskStatus,
   statusFrom,
   type Activity,
@@ -214,6 +214,8 @@ describe('decide', () => {
     '.github/factory/gate.ts',
     '.claude/skills/verify-wasabi-bot/SKILL.md',
     '.claude/skills/verify-wasabi-bot/.env',
+    '.claude/skills/verify-wasabi-bot/scripts/verify.mjs',
+    '.claude/settings.json',
     'wrangler.jsonc',
     'package.json',
     'package-lock.json',
@@ -246,6 +248,7 @@ describe('decide', () => {
     'docs/AGENTS.md',
     'linting/rules.ts',
     '.githubusercontent/notes.md',
+    '.claude/skills/verify-wasabi-bot/features/quick-commands.md',
   ])('lets %s through', (path) => {
     expect(input(decision({ files: [{ filename: path }] }), 'paths')).toEqual({
       name: 'paths',
@@ -855,27 +858,21 @@ describe('the log issue', () => {
     expect(logEntryFrom(body)).toBeNull();
   });
 
-  it('finds the open log issue the owner opened', () => {
-    const log = { number: 31, title: 'Gate shadow log', user: { login: 'kjhickman' } };
-    expect(
-      logIssueIn(
-        [
-          { number: 29, title: 'Gate shadow log', user: { login: 'octocat' } },
-          { number: 30, title: 'Gate shadow log', user: { login: 'kjhickman' }, pull_request: {} },
-          { number: 28, title: 'Gate shadow log (old)', user: { login: 'kjhickman' } },
-          log,
-        ],
-        'kjhickman',
-      ),
-    ).toBe(31);
+  it('accepts an open log issue the owner opened', () => {
+    expect(logIssueFault({ state: 'open', user: { login: 'kjhickman' } }, 'kjhickman')).toBeNull();
   });
 
-  it('finds no log issue when the owner has not opened one', () => {
-    expect(
-      logIssueIn(
-        [{ number: 29, title: 'Gate shadow log', user: { login: 'octocat' } }],
-        'kjhickman',
-      ),
-    ).toBeNull();
+  it.each([
+    {
+      issue: { state: 'open', user: { login: 'octocat' } },
+      fault: 'was opened by octocat, not kjhickman',
+    },
+    { issue: { state: 'closed', user: { login: 'kjhickman' } }, fault: 'is closed' },
+    {
+      issue: { state: 'open', user: { login: 'kjhickman' }, pull_request: {} },
+      fault: 'is a pull request',
+    },
+  ])('refuses a log issue that $fault', ({ issue, fault }) => {
+    expect(logIssueFault(issue, 'kjhickman')).toBe(fault);
   });
 });
