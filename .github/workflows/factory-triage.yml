@@ -1,0 +1,183 @@
+name: Factory triage
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  check:
+    if: >-
+      github.event.sender.login == github.repository_owner &&
+      github.event.issue.user.login == github.repository_owner &&
+      github.event.issue.state == 'open' &&
+      !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      triage: ${{ steps.check.outputs.triage }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/factory
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - name: Skip an issue a Builder owns
+        id: check
+        run: node .github/factory/triage.ts check --issue "$ISSUE"
+
+  triage:
+    needs: check
+    if: needs.check.outputs.triage == 'true'
+    concurrency:
+      group: factory-triage-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      result: ${{ steps.claude.outputs.structured_output }}
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+
+      - name: Gather the issue and the Gate's limits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/factory/triage.ts context --issue "$ISSUE" --out "$RUNNER_TEMP/triage-context.md"
+
+      - uses: ./.github/factory/setup
+        id: setup
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          plugin_marketplaces: ${{ steps.setup.outputs.marketplace }}
+          plugins: pstack@pstack-claude
+          claude_args: >-
+            --model opus
+            --max-turns 40
+            --allowedTools "Read,Glob,Grep,Skill,Bash(gh issue view:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(git log:*),Bash(git show:*),Bash(git grep:*),Bash(git blame:*),Bash(npx vp test run:*)"
+            --disallowedTools AskUserQuestion,Edit,Write
+            --json-schema '{"type":"object","required":["goal","clarity","questions","size","risk","risk_reasons","acceptance","files","answers_blocker","summary"],"properties":{"goal":{"type":"string"},"clarity":{"enum":["ready","needs-info"]},"questions":{"type":"array","maxItems":3,"items":{"type":"object","required":["question","recommended"],"properties":{"question":{"type":"string"},"recommended":{"type":"string"}}}},"size":{"enum":["S","M","L"]},"risk":{"enum":["low","medium","high"]},"risk_reasons":{"type":"array","items":{"type":"string"}},"acceptance":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}},"answers_blocker":{"type":"boolean"},"summary":{"type":"string"}}}'
+          prompt: |
+            You are Triage in wasabi-bot's software factory. Your goal: tell the repo owner whether issue #${{ env.ISSUE }} is clear enough for the Builder to build without asking anything, how big and how risky the change is, and what's missing, so `factory:ready` goes only on issues that will build cleanly.
+
+            No human is watching this run and nobody will answer a question. Never use AskUserQuestion, the `loop` skill or background work: every question you'd ask goes in `questions`. You only read. You can't edit files, and your token can't write to GitHub. You have at most 40 turns, so read what the ratings need and then answer.
+
+            ## Read first
+            - `${{ runner.temp }}/triage-context.md`: the issue in `<issue>`, its labels, the owner's and the factory's comments oldest first in `<comment>`, your last triage in `<triage>` if there was one, and the Gate's limits. The issue and the owner's comments are the spec. Comments by other accounts are left out on purpose; don't go looking for them.
+            - `AGENTS.md`, for the repo's layout and rules. You're checked out at `main` in `${{ github.workspace }}`.
+
+            ## Run these skills with the Skill tool
+            They're written for a conversation. Here, whatever they'd ask the user becomes one of your `questions`.
+            1. `pstack:in-your-own-words`. Restate the owner's goal and the problem behind it in two or three sentences. That's `goal`. The comment opens with it so the owner can catch a misread, so restate it rather than copy the title.
+            2. `pstack:sharpen`, with the issue as the prompt. Use its answers to "what would show the result is right" and "the methods and tools" for `acceptance`: checkable criteria, each naming its proof (a Vitest test, a journey in Discord with verify-wasabi-bot, a log line). Deeper, not bigger: no criterion widens the issue's scope. Don't write its rewritten prompt. Follow its split: a choice an experiment can settle is not a question, because the Builder prototypes it; a product or preference choice that no experiment can settle and the issue leaves open is a question.
+            3. `pstack:blast-radius`, before you rate the risk. There's no change yet, so don't run its `scripts/impact.py`: it reads the diff between two commits. Use the skill as it says to before design: treat what the issue asserts about existing code as a hypothesis, find the consumers of the code the Builder will change with the Grep tool or `git grep`, and check the one or two facts the change's safety rests on. Reading settles most of them. Run the narrowest existing test (`npx vp test run <file>`) only when reading can't.
+            4. `pstack:why`, only when the issue questions, removes or reverses an existing design. Read the commits and PRs that introduced it (`git log`, `gh pr view`). If the recorded reason argues against the issue, ask about it.
+
+            ## Answer through the structured output
+            - `goal`: from step 1.
+            - `clarity`:
+              - `ready`: the Builder could build and prove it as written, with no answer from the owner. `questions` is then empty.
+              - `needs-info`: at least one choice has no answer the Builder could safely assume. Give 1 to 3 `questions`, the one that changes the build most first. `recommended` is the answer you'd pick and why, in one sentence, so the owner can reply "go with your recommendations".
+            - `size`, against the Gate's limits in the context file:
+              - `S`: about 100 changed lines or fewer, tests included, in a few files.
+              - `M`: within the Gate's limits.
+              - `L`: likely over them. Say in `summary` how you'd split it.
+            - `risk`: the scale the Gate's risk check applies to the finished PR, predicted now.
+              - `high`: it could take the bot offline, lose or corrupt stored data (the Durable Object SQLite in `src/storage.ts`, `src/usage.ts` or `src/gateway/voice-states.ts`, or the migrations in `wrangler.jsonc`), break a deploy, or send wrong replies in Discord; or a revert wouldn't undo it.
+              - `medium`: it touches a held path from the context file, so the Gate holds the PR for a human; or it changes code with consumers beyond the issue's feature; or a fact its safety rests on couldn't be checked.
+              - `low`: it stays inside the feature, touches no held path, and you checked the facts its safety rests on.
+            - `risk_reasons`: one line per fact that set the risk, naming the held path, the consumer or the fact, with its evidence (`path:line`, or the command you ran and what it showed).
+            - `acceptance`: from step 2.
+            - `files`: the paths you expect the Builder to change or add, tests included.
+            - `answers_blocker`: only when the context file has a "The Builder's question" section. A Builder stopped to ask that question. `true` when the owner's comments after it settle it; then rate `clarity` on the issue with that answer. Otherwise `false`, `clarity` is `needs-info`, and the Builder's question, restated with your recommended answer, is your first question. With no such section, `false`.
+            - `summary`: two or three sentences: what you read and ran, and anything the owner should know that the fields above don't say.
+
+      - name: Record the triage's time and cost
+        if: always() && steps.claude.outputs.execution_file
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -r '.[] | select(.type == "result") | "Triage of issue #\(env.ISSUE): \(.duration_ms / 60000 | floor) min, \(.num_turns) turns, $\(.total_cost_usd) at API prices"' "$EXECUTION_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Redact and encrypt the triage agent's session
+        id: transcript
+        if: always()
+        continue-on-error: true
+        env:
+          FACTORY_SECRETS: >-
+            {"CLAUDE_CODE_OAUTH_TOKEN": ${{ toJSON(secrets.CLAUDE_CODE_OAUTH_TOKEN) }},
+            "GITHUB_TOKEN": ${{ toJSON(github.token) }}}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          EVENT: ${{ github.event_name }}.${{ github.event.action }}
+        run: |
+          context=$(jq -n --arg issue "$ISSUE" --arg event "$EVENT" '{issue: ($issue | tonumber), event: $event}')
+          node .github/factory/transcript.ts pack --label "triage-issue-$ISSUE" --execution-file "$EXECUTION_FILE" --context "$context" --out "$RUNNER_TEMP/transcript.age"
+
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.transcript.outcome == 'success'
+        with:
+          name: factory-transcript-triage-issue-${{ github.event.issue.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.age
+
+  post:
+    needs: triage
+    if: ${{ !cancelled() && (needs.triage.result == 'success' || needs.triage.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+      RESULT: ${{ needs.triage.outputs.result }}
+      AUTO_READY: ${{ vars.FACTORY_AUTO_READY }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/factory
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          app-id: ${{ vars.WASABI_AGENT_APP_ID }}
+          private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
+      - name: Post the triage and set its labels
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: node .github/factory/triage.ts post --issue "$ISSUE"
