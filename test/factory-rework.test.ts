@@ -157,13 +157,16 @@ describe('factory rework decision', () => {
     expect(decide({ review: 'failure', comments: [round(1, sha)] }).writes).toEqual([]);
   });
 
-  it.each(['factory:working', 'factory:rework', 'factory:blocked', 'factory:needs-human'])(
-    'leaves an issue labeled %s alone',
-    (label) => {
-      expect(decide({ review: 'failure', labels: [label] }).writes).toEqual([]);
-      expect(decide({ mergeable: ['CONFLICTING'], labels: [label] }).writes).toEqual([]);
-    },
-  );
+  it.each([
+    'factory:working',
+    'factory:rework',
+    'factory:queued',
+    'factory:blocked',
+    'factory:needs-human',
+  ])('leaves an issue labeled %s alone', (label) => {
+    expect(decide({ review: 'failure', labels: [label] }).writes).toEqual([]);
+    expect(decide({ mergeable: ['CONFLICTING'], labels: [label] }).writes).toEqual([]);
+  });
 
   it('counts only its own rework comments as rounds', () => {
     const comments = [round(1), round(2), { user: 'kjhickman', body: round(3).body }];

@@ -61,3 +61,19 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || false }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: ./.github/factory/rework.sh
+
+      - uses: actions/setup-node@v7
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        with:
+          node-version-file: package.json
+
+      - name: Start queued issues in free Builder slots
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FACTORY_MAX_BUILDERS: ${{ vars.FACTORY_MAX_BUILDERS }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          flags=()
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
+          node .github/factory/slots.ts promote "${flags[@]}"
