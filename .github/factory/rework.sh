@@ -69,7 +69,7 @@ start_round() {
   noun=$(tr '[:upper:]' '[:lower:]' <<<"$kind")
   labels=$(gh issue view "$issue" --repo "$repo" --json labels --jq '[.labels[].name] | join(",")')
   case ",$labels," in
-    *,factory:working,* | *,factory:rework,* | *,factory:blocked,* | *,factory:needs-human,*)
+    *,factory:working,* | *,factory:rework,* | *,factory:queued,* | *,factory:blocked,* | *,factory:needs-human,*)
       echo "Issue #$issue is already labeled $labels."
       return ;;
   esac
