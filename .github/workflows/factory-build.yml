@@ -13,11 +13,53 @@ permissions:
   statuses: read
 
 jobs:
-  build:
+  slot:
     if: >-
       github.event.issue.user.login == github.repository_owner && (
-        (github.event.label.name == 'factory:ready' && github.event.sender.login == github.repository_owner) ||
+        (github.event.label.name == 'factory:ready' && (
+          github.event.sender.login == github.repository_owner ||
+          github.event.sender.login == 'wasabi-factory[bot]')) ||
         (github.event.label.name == 'factory:rework' && github.event.sender.login == 'wasabi-factory[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      slot: ${{ steps.take.outputs.slot }}
+      commit: ${{ steps.take.outputs.commit }}
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/factory
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+
+      - name: Take one of the Builder slots, waiting up to 10 minutes
+        id: take
+        env:
+          FACTORY_MAX_BUILDERS: ${{ vars.FACTORY_MAX_BUILDERS }}
+        run: node .github/factory/slots.ts take --holder "issue-$ISSUE run $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" --wait-ms 600000
+
+      - uses: actions/create-github-app-token@v3
+        id: queue-token
+        if: steps.take.outputs.slot == ''
+        with:
+          app-id: ${{ vars.WASABI_AGENT_APP_ID }}
+          private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
+
+      - name: Queue the issue until a slot frees
+        if: steps.take.outputs.slot == ''
+        env:
+          GH_TOKEN: ${{ steps.queue-token.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready,factory:rework,factory:blocked,factory:needs-human --add-label factory:queued
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "Every Builder slot stayed busy for 10 minutes, so this issue is queued with \`factory:queued\`. A Builder starts on it by itself when a slot frees. Run: $RUN_URL"
+
+  build:
+    needs: slot
+    if: needs.slot.outputs.slot != ''
     concurrency:
       group: factory-build-${{ github.event.issue.number }}
       cancel-in-progress: false
@@ -46,7 +88,7 @@ jobs:
         if: env.MODE == 'build'
         env:
           GH_TOKEN: ${{ steps.start-token.outputs.token }}
-        run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready,factory:blocked,factory:needs-human,factory:rework --add-label factory:working
+        run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label factory:ready,factory:queued,factory:blocked,factory:needs-human,factory:rework --add-label factory:working
 
       - uses: actions/checkout@v7
         with:
@@ -330,3 +372,37 @@ jobs:
           path: .verify/runs/
           include-hidden-files: true
           if-no-files-found: ignore
+
+  release:
+    needs: [slot, build]
+    if: always() && needs.slot.outputs.slot != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FACTORY_MAX_BUILDERS: ${{ vars.FACTORY_MAX_BUILDERS }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/factory
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+
+      - name: Free the Builder slot
+        env:
+          SLOT: ${{ needs.slot.outputs.slot }}
+          COMMIT: ${{ needs.slot.outputs.commit }}
+        run: node .github/factory/slots.ts release --ref "$SLOT" --commit "$COMMIT"
+
+      - uses: actions/create-github-app-token@v3
+        id: token
+        if: always()
+        with:
+          app-id: ${{ vars.WASABI_AGENT_APP_ID }}
+          private-key: ${{ secrets.WASABI_AGENT_PRIVATE_KEY }}
+
+      - name: Start queued issues in the free slots
+        if: always() && steps.token.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: node .github/factory/slots.ts promote
