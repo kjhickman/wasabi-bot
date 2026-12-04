@@ -1,0 +1,25 @@
+{
+  "goal": "Kyle wants an agent to check each issue he opens before any build starts: whether it is clear enough to build, how big and risky the change is, and what is missing. He also wants a cap on how many Builders run at once, because more issues will flow.",
+  "clarity": "ready",
+  "questions": [],
+  "size": "L",
+  "risk": "medium",
+  "risk_reasons": [
+    "Every file it changes is under `.github/`, so the Gate holds the PR for a human.",
+    "The Builder's `if` must accept `factory:ready` from wasabi-factory[bot] only on issues the owner opened (factory-build.yml:17), or a stranger's issue could build."
+  ],
+  "acceptance": [
+    "On a clear, a vague and a risky sample issue, triage posts one comment each with sensible labels, and a non-owner's comment starts no run.",
+    "Editing an issue edits the triage comment in place.",
+    "With `FACTORY_MAX_BUILDERS=1`, two `factory:ready` issues build one after the other."
+  ],
+  "files": [
+    ".github/workflows/factory-triage.yml",
+    ".github/factory/triage.ts",
+    "test/factory-triage.test.ts",
+    ".github/workflows/factory-build.yml",
+    "AGENTS.md"
+  ],
+  "answers_blocker": false,
+  "summary": "Kyle answered both of the issue's questions in a comment. Triage and the Builder cap share only AGENTS.md, so they can be built in parallel."
+}
