@@ -12,7 +12,7 @@ import {
   gateStatus,
   logEntry,
   logEntryFrom,
-  logIssueFault,
+  issueFault,
   riskStatus,
   statusFrom,
   tidyActions,
@@ -1342,7 +1342,7 @@ describe('the log issue', () => {
   });
 
   it('accepts an open log issue the owner opened', () => {
-    expect(logIssueFault({ state: 'open', user: { login: 'kjhickman' } }, 'kjhickman')).toBeNull();
+    expect(issueFault({ state: 'open', user: { login: 'kjhickman' } }, 'kjhickman')).toBeNull();
   });
 
   it.each([
@@ -1356,6 +1356,6 @@ describe('the log issue', () => {
       fault: 'is a pull request',
     },
   ])('refuses a log issue that $fault', ({ issue, fault }) => {
-    expect(logIssueFault(issue, 'kjhickman')).toBe(fault);
+    expect(issueFault(issue, 'kjhickman')).toBe(fault);
   });
 });

@@ -230,8 +230,12 @@ function matches(patterns: readonly string[], path: string) {
   );
 }
 
+export function heldPaths(paths: readonly string[]): string[] {
+  return [...new Set(paths.filter((path) => matches(HELD_PATHS, path)))];
+}
+
 function judgePaths({ paths }: Facts): Judgement {
-  const held = [...new Set(paths.filter((path) => matches(HELD_PATHS, path)))];
+  const held = heldPaths(paths);
   return held.length > 0
     ? hold(`touches held paths: ${held.join(', ')}`)
     : pass('touches no held path');
@@ -485,11 +489,11 @@ const doorStates = {
   'one-way': 'failure',
 } as const satisfies Record<string, StatusWrite['state']>;
 
-function isKeyOf<T extends object>(table: T, value: unknown): value is keyof T & string {
+export function isKeyOf<T extends object>(table: T, value: unknown): value is keyof T & string {
   return typeof value === 'string' && Object.hasOwn(table, value);
 }
 
-function fieldsOf(result: unknown): Record<string, unknown> {
+export function fieldsOf(result: unknown): Record<string, unknown> {
   return typeof result === 'object' && result !== null ? (result as Record<string, unknown>) : {};
 }
 
@@ -628,7 +632,7 @@ export function logEntryFrom(body: string): LogEntry | null {
   return isEntry ? (value as LogEntry) : null;
 }
 
-export function logIssueFault(
+export function issueFault(
   issue: { state: string; user: { login: string }; pull_request?: unknown },
   owner: string,
 ): string | null {
@@ -638,7 +642,7 @@ export function logIssueFault(
   return null;
 }
 
-type Ctx = {
+export type Ctx = {
   repo: string;
   owner: string;
   publish: boolean;
@@ -664,11 +668,11 @@ function gh(args: string[], what: string, token?: string): string {
   }
 }
 
-function read<T>(path: string): T {
+export function read<T>(path: string): T {
   return JSON.parse(gh(['api', path], `read ${path}`)) as T;
 }
 
-function readPages<T>(path: string): T[] {
+export function readPages<T>(path: string): T[] {
   return JSON.parse(gh(['api', '--paginate', '--slurp', path], `read ${path}`)) as T[];
 }
 
@@ -682,7 +686,7 @@ function tokenFrom(name: string) {
   return token;
 }
 
-function write(
+export function write(
   ctx: Ctx,
   method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   path: string,
@@ -701,7 +705,7 @@ function write(
   else console.log(`Would run: ${as}gh ${args.map(shellQuote).join(' ')}`);
 }
 
-function apply(ctx: Ctx, action: Action) {
+export function apply(ctx: Ctx, action: Action) {
   const repo = `repos/${ctx.repo}`;
   switch (action.kind) {
     case 'add-label':
@@ -735,7 +739,7 @@ function postStatus(ctx: Ctx, sha: string, context: string, status: StatusWrite)
   });
 }
 
-function upsertComment(
+export function upsertComment(
   ctx: Ctx,
   issue: number,
   existing: { id: number; body: string } | undefined,
@@ -750,7 +754,7 @@ function upsertComment(
   }
 }
 
-function botComments(ctx: Ctx, issue: number) {
+export function botComments(ctx: Ctx, issue: number) {
   return readPages<RawComment[]>(`repos/${ctx.repo}/issues/${issue}/comments?per_page=100`)
     .flat()
     .filter(({ user }) => user.login === ctx.bot);
@@ -772,7 +776,7 @@ function readPull(ctx: Ctx, pr: number): Raw {
   };
 }
 
-function setOutputs(outputs: Record<string, string>) {
+export function setOutputs(outputs: Record<string, string>) {
   const file = process.env['GITHUB_OUTPUT'];
   if (!file) return;
   appendFileSync(
@@ -834,7 +838,7 @@ function findLogIssue(ctx: Ctx): number {
     throw new Error("Set GATE_LOG_ISSUE to the number of the Gate's shadow log issue.");
   }
   const issue = read<RawItem & { state: string }>(`repos/${ctx.repo}/issues/${number}`);
-  const fault = logIssueFault(issue, ctx.owner);
+  const fault = issueFault(issue, ctx.owner);
   if (fault !== null) throw new Error(`Issue #${number} can't be the Gate's log: it ${fault}.`);
   return number;
 }
