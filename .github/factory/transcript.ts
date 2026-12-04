@@ -301,18 +301,19 @@ export type Query =
   | { kind: 'pr'; pr: number; issue: number | null }
   | { kind: 'run'; runId: string };
 
-function prOf(label: string) {
-  const pr = /^[a-z]+-pr-(\d+)$/.exec(label)?.[1];
-  return pr === undefined ? null : Number(pr);
+function numberOf(label: string, kind: 'pr' | 'issue') {
+  const n = new RegExp(`^[a-z]+-${kind}-(\\d+)$`).exec(label)?.[1];
+  return n === undefined ? null : Number(n);
 }
 
 function wanted(query: Query, { label, runId }: TranscriptArtifact) {
-  const pr = prOf(label);
+  const pr = numberOf(label, 'pr');
+  const issue = numberOf(label, 'issue');
   switch (query.kind) {
     case 'issue':
-      return label === `build-issue-${query.issue}` || (pr !== null && query.prs.includes(pr));
+      return issue === query.issue || (pr !== null && query.prs.includes(pr));
     case 'pr':
-      return pr === query.pr || (query.issue !== null && label === `build-issue-${query.issue}`);
+      return pr === query.pr || (query.issue !== null && issue === query.issue);
     case 'run':
       return runId === query.runId;
   }
